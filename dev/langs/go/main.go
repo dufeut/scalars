@@ -78,6 +78,7 @@ type Cases struct {
 			Name     string `json:"name"`
 			Load     string `json:"load"`
 			Model    string `json:"model"`
+			Patch    bool   `json:"patch"`
 			In       any    `json:"in"`
 			Ok       bool   `json:"ok"`
 			Out      any    `json:"out"`
@@ -547,9 +548,14 @@ func loadModels(what string, data any) (*scalars.ModelSet, *scalars.ModelsError)
 	return nil, e
 }
 
-// validateModel validates payload: the output, or the *ModelError it gave. Any other error is a bug.
-func validateModel(what string, m *scalars.Model, payload any) (map[string]any, *scalars.ModelError) {
-	out, err := m.Validate(payload)
+// validateModel validates payload (with Patch when patch is set): the output, or the *ModelError it gave. Any
+// other error is a bug.
+func validateModel(what string, m *scalars.Model, payload any, patch bool) (map[string]any, *scalars.ModelError) {
+	run := m.Validate
+	if patch {
+		run = m.Patch
+	}
+	out, err := run(payload)
 	if err == nil {
 		return out, nil
 	}
@@ -673,7 +679,7 @@ func checkModels(cases *Cases) (float64, string) {
 		if m == nil {
 			continue
 		}
-		out, e := validateModel(what, m, c.In)
+		out, e := validateModel(what, m, c.In, c.Patch)
 		if e == nil {
 			if !c.Ok {
 				fail("%s: passed, want problems %s", what, canon(c.Problems))
@@ -687,7 +693,8 @@ func checkModels(cases *Cases) (float64, string) {
 		} else {
 			checkProblems(what, e.Problems, e.Error())
 		}
-		if m.IsValid(c.In) != c.Ok {
+		// A case marked patch checks Patch, which has no IsValid.
+		if !c.Patch && m.IsValid(c.In) != c.Ok {
 			fail("%s: IsValid disagrees with ok", what)
 		}
 		// An int field puts an int64 in the output: canon can't tell 3 from 3.0.
@@ -748,7 +755,7 @@ func checkModels(cases *Cases) (float64, string) {
 			fail("%s: no model %q", what, c.Model)
 			continue
 		}
-		_, ve := validateModel(what, m, payload)
+		_, ve := validateModel(what, m, payload, false)
 		ms := float64(time.Since(start).Microseconds()) / 1000
 		if ms > slowest {
 			slowest, slowestKind = ms, c.Kind

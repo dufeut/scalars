@@ -997,7 +997,7 @@ type Loc = { readonly up: Loc | null; readonly seg: Segment };
 /** isValid found a problem: nothing more needs checking. */
 const STOP = Symbol("stop");
 
-/** One model of a loaded models file: `validate(payload)` and `isValid(payload)`. Only `scalars.models()` builds one. */
+/** One model of a loaded models file: `validate(payload)`, `isValid(payload)` and `patch(payload)`. Only `scalars.models()` builds one. */
 export class Model {
     readonly name: string;
     private readonly fields: ReadonlyMap<string, ModelField>;
@@ -1006,15 +1006,12 @@ export class Model {
      * also has (`constructor`): its output key is defined, since a plain assignment would hit the inherited one.
      */
     private readonly entries: readonly (readonly [string, ModelField, boolean])[];
-    private readonly root: ModelField; // the payload itself, a value of this model
 
     constructor(key: typeof INTERNAL, name: string, fields: ReadonlyMap<string, ModelField>) {
         internalOnly(key, "Model");
         this.name = name;
         this.fields = fields;
         this.entries = [...fields].map(([f, field]) => [f, field, Object.hasOwn(Object.prototype, f)] as const);
-        this.root = new ModelField("model", false, null, null, null, name, null);
-        this.root.target = this;
     }
 
     /**
@@ -1038,6 +1035,18 @@ export class Model {
         }
         return true;
     }
+
+    /**
+     * A partial update (RFC 7396 JSON Merge Patch, top level): only the keys sent, cleaned. A missing key is left
+     * alone, null clears the field (refused unless it's nullable), an unknown key is an error, and a value sent is
+     * checked whole, an embedded value included. Throws ModelError listing every problem, sorted.
+     */
+    patch(payload: unknown): Record<string, unknown> {
+        const problems: Located[] = [];
+        const out = walkRoot(this, payload, problems, true);
+        if (problems.length) throw new ModelError(sorted(problems));
+        return out as Record<string, unknown>;
+    }
 }
 
 /** Records a problem at `at`; with no list (isValid), stops the walk instead. */
@@ -1048,12 +1057,12 @@ function report(problems: Located[] | null, at: Loc | null, code: string, params
     problems.push(locate(segments.reverse(), code, params, message));
 }
 
-function walkRoot(model: Model, payload: unknown, problems: Located[] | null): unknown {
+function walkRoot(model: Model, payload: unknown, problems: Located[] | null, partial = false): unknown {
     if (!isObject(payload)) {
         report(problems, null, "not_object");
         return null;
     }
-    return walk(model["root"], payload, null, undefined, problems);
+    return walkObject(model, payload, null, problems, partial);
 }
 
 /**
@@ -1092,18 +1101,7 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
             report(problems, at, "not_object");
             return null;
         }
-        const model = f.target as Model;
-        const fields = model["fields"];
-        for (const k of Object.keys(v)) if (!fields.has(k)) report(problems, { up: at, seg: k }, "unknown_field");
-        // A plain assignment runs [[Set]], which an inherited read-only `constructor` (a frozen Object.prototype)
-        // refuses: a name Object.prototype has is defined instead. Field names match NAME, so none is "__proto__".
-        const out: Record<string, unknown> = {};
-        for (const [name, sub, shadows] of model["entries"]) {
-            const value = walk(sub, Object.hasOwn(v, name) ? v[name] : undefined, at, name, problems);
-            if (shadows) Object.defineProperty(out, name, { value, writable: true, enumerable: true, configurable: true });
-            else out[name] = value;
-        }
-        return out;
+        return walkObject(f.target as Model, v, at, problems, false);
     }
     if (!Array.isArray(v)) {
         report(problems, at, "not_list");
@@ -1112,6 +1110,23 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
     const items = f.items as ModelField;
     const out = new Array<unknown>(v.length);
     for (let i = 0; i < v.length; i++) out[i] = walk(items, v[i], at, i, problems);
+    return out;
+}
+
+/** A value of `model` at `at`; `partial` (a patch's top level) visits only the keys sent. */
+function walkObject(model: Model, v: Record<string, unknown>, at: Loc | null, problems: Located[] | null, partial: boolean): Record<string, unknown> {
+    const fields = model["fields"];
+    for (const k of Object.keys(v)) if (!fields.has(k)) report(problems, { up: at, seg: k }, "unknown_field");
+    // A plain assignment runs [[Set]], which an inherited read-only `constructor` (a frozen Object.prototype)
+    // refuses: a name Object.prototype has is defined instead. Field names match NAME, so none is "__proto__".
+    const out: Record<string, unknown> = {};
+    for (const [name, sub, shadows] of model["entries"]) {
+        const sent = Object.hasOwn(v, name);
+        if (partial && !sent) continue;
+        const value = walk(sub, sent ? v[name] : undefined, at, name, problems);
+        if (shadows) Object.defineProperty(out, name, { value, writable: true, enumerable: true, configurable: true });
+        else out[name] = value;
+    }
     return out;
 }
 

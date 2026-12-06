@@ -1742,12 +1742,23 @@ impl Model {
     /// Checks a payload. Returns the cleaned payload (declared keys only, normalized values, an int field as an
     /// integer, a missing nullable key as null), or a ModelError listing every problem, sorted.
     pub fn validate(&self, payload: &Value) -> Result<Value, ModelError> {
+        self.run(payload, false)
+    }
+
+    /// Checks a partial update (RFC 7396 JSON Merge Patch, top level) and returns only the keys sent, cleaned. A
+    /// missing key is left alone, null clears the field (refused unless it's nullable), an unknown key is an error,
+    /// and a value sent is checked whole, an embedded value included. Problems come back as from `validate`.
+    pub fn patch(&self, payload: &Value) -> Result<Value, ModelError> {
+        self.run(payload, true)
+    }
+
+    fn run(&self, payload: &Value, partial: bool) -> Result<Value, ModelError> {
         let mut w = Walker {
             arena: &self.arena,
             problems: Vec::new(),
             first: false,
         };
-        let out = w.root(self.index, payload);
+        let out = w.root(self.index, payload, partial);
         if w.problems.is_empty() {
             Ok(out)
         } else {
@@ -1764,7 +1775,7 @@ impl Model {
             problems: Vec::new(),
             first: true,
         };
-        w.root(self.index, payload);
+        w.root(self.index, payload, false);
         w.problems.is_empty()
     }
 }
@@ -1794,9 +1805,9 @@ impl<'m> Walker<'m> {
         self.first && !self.problems.is_empty()
     }
 
-    fn root(&mut self, model: usize, payload: &Value) -> Value {
+    fn root(&mut self, model: usize, payload: &Value, partial: bool) -> Value {
         match payload.as_object() {
-            Some(obj) => self.model(model, obj, None),
+            Some(obj) => self.model(model, obj, None, partial),
             None => {
                 self.report(None, "not_object", Map::new(), None);
                 Value::Null
@@ -1804,15 +1815,24 @@ impl<'m> Walker<'m> {
         }
     }
 
-    /// The cleaned object of the model with this index. Recursion follows the models, at most MAX_DEPTH levels,
-    /// never the input.
-    fn model(&mut self, model: usize, obj: &Map<String, Value>, at: Option<&Loc<'_>>) -> Value {
+    /// The cleaned object of the model with this index; `partial` (a patch's top level) visits only the keys sent.
+    /// Recursion follows the models, at most MAX_DEPTH levels, never the input.
+    fn model(
+        &mut self,
+        model: usize,
+        obj: &Map<String, Value>,
+        at: Option<&Loc<'_>>,
+        partial: bool,
+    ) -> Value {
         let arena = self.arena;
         let body = &arena.models[model];
         let mut out = Map::new();
         let mut present = 0;
         for (name, f) in &body.entries {
             let value = obj.get(name);
+            if partial && value.is_none() {
+                continue;
+            }
             present += usize::from(value.is_some());
             let here = Loc {
                 up: at,
@@ -1868,7 +1888,7 @@ impl<'m> Walker<'m> {
             }
             FieldKind::Link { many: true, .. } => self.ids(v, at),
             FieldKind::Model(model) => match v.as_object() {
-                Some(obj) => self.model(model, obj, at),
+                Some(obj) => self.model(model, obj, at, false),
                 None => {
                     self.report(at, "not_object", Map::new(), None);
                     Value::Null

@@ -449,12 +449,22 @@ export function fitsNumeric(t, p, s) {
  * every problem, sorted.
  */
 export function validateModel(model, payload) {
-    return run(model, payload, false);
+    return run(model, payload, false, false);
+}
+
+/**
+ * Validates a partial update (RFC 7396 JSON Merge Patch, top level) against a model from loadModels. Only the keys
+ * sent are checked and returned: a missing key is left alone, `null` clears the field (refused as `required` unless
+ * it's nullable), an unknown key is still an error. A value sent is checked whole, an embedded value included: DDD
+ * values are replaced, never edited in place. Returns { ok: true, value } or { ok: false, problems }, as validateModel.
+ */
+export function patchModel(model, payload) {
+    return run(model, payload, false, true);
 }
 
 /** Whether the payload is valid: validateModel's `ok`, stopping at the first problem. */
 export function isValidModel(model, payload) {
-    return run(model, payload, true).ok;
+    return run(model, payload, true, false).ok;
 }
 
 /**
@@ -462,7 +472,7 @@ export function isValidModel(model, payload) {
  * MAX_DEPTH, so an engine may recurse instead.) A value's output slot is made before its children are visited,
  * which fill it in.
  */
-function run(model, payload, first) {
+function run(model, payload, first, partial) {
     const { types, $meta, get } = model.context;
     const problems = [];
     // A location is a link to its parent, so a deep value costs O(1); the segments are built only for a problem.
@@ -509,9 +519,10 @@ function run(model, payload, first) {
             const obj = {};
             put(out, key, obj);
             for (const k of Object.keys(value)) if (!fields.has(k)) report({ up: at, seg: k }, "unknown_field");
-            // Pushed in reverse, so fields are visited in declared order.
+            // Pushed in reverse, so fields are visited in declared order. A patch skips the top-level keys not sent.
             for (let i = entries.length - 1; i >= 0; i--) {
                 const [name, f] = entries[i];
+                if (partial && at === null && !Object.hasOwn(value, name)) continue;
                 pending.push({ field: f, value: Object.hasOwn(value, name) ? value[name] : undefined, at: { up: at, seg: name }, out: obj, key: name });
             }
         } else if (field.kind === "array") {

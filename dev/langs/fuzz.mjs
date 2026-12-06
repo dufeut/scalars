@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ID_FIELD, LINK_KEYWORD, VALUE_KEY, loadModels, validateModel } from "../lib/models.mjs";
+import { ID_FIELD, LINK_KEYWORD, VALUE_KEY, loadModels, patchModel, validateModel } from "../lib/models.mjs";
 import { CASES, DIST, runAll } from "./runners.mjs";
 
 const seed = Number(process.argv[2] ?? Date.now() % 2 ** 32) >>> 0;
@@ -236,13 +236,15 @@ for (let i = 0; i < count; i++) {
     okLoads++;
     for (const id of loaded.models.all) {
         const [d, m] = id.split(":");
-        for (let j = 0; j < 4; j++) {
+        // The last payload is a patch: a mutated payload with some top-level keys left out.
+        for (let j = 0; j < 5; j++) {
             let p = payload(data, d, data[d][m]);
             if (j > 0) p = mutate(data, d, data[d][m], p);
-            const r = validateModel(loaded.models.get(id), p);
-            cases.models.validate.push(r.ok
-                ? { name: `${name}_${id}_${j}`, load: name, model: id, in: p, ok: true, out: json(r.value) }
-                : { name: `${name}_${id}_${j}`, load: name, model: id, in: p, ok: false, problems: json(r.problems) });
+            const patch = j === 4;
+            if (patch && p !== null && typeof p === "object" && !Array.isArray(p)) for (const k of Object.keys(p)) if (chance(0.5)) delete p[k];
+            const r = (patch ? patchModel : validateModel)(loaded.models.get(id), p);
+            const c = { name: `${name}_${id}_${j}`, load: name, model: id, ...(patch ? { patch: true } : {}), in: p };
+            cases.models.validate.push(r.ok ? { ...c, ok: true, out: json(r.value) } : { ...c, ok: false, problems: json(r.problems) });
             validateCount++;
         }
     }

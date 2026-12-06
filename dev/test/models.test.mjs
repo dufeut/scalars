@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../build.mjs";
-import { ID_FIELD, ID_TYPE, NAME, REF, fitsNumeric, isValidModel, loadModels, problem, sortProblems, validateModel } from "../lib/models.mjs";
+import { ID_FIELD, ID_TYPE, NAME, REF, fitsNumeric, isValidModel, loadModels, patchModel, problem, sortProblems, validateModel } from "../lib/models.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { scalars } = build(root);
@@ -151,18 +151,19 @@ test("validate cases", async (t) => {
     for (const c of cases.models.validate) {
         await t.test(c.name, () => {
             const m = modelOfCase(c);
-            const r = validateModel(m, c.in);
+            // A case marked patch checks patchModel, which has no is_valid.
+            const r = (c.patch ? patchModel : validateModel)(m, c.in);
             assert.equal(r.ok, c.ok, JSON.stringify(r.problems ?? r.value));
             if (c.ok) assert.deepEqual(r.value, c.out);
             else assert.deepEqual(r.problems, c.problems);
-            assert.equal(isValidModel(m, c.in), c.ok, "is_valid agrees with ok");
+            if (!c.patch) assert.equal(isValidModel(m, c.in), c.ok, "is_valid agrees with ok");
         });
     }
 });
 
 test("no problem has code invalid: a field failing its type reports the reason", () => {
     for (const c of cases.models.validate) {
-        const r = validateModel(modelOfCase(c), c.in);
+        const r = (c.patch ? patchModel : validateModel)(modelOfCase(c), c.in);
         for (const p of r.problems ?? []) assert.notEqual(p.code, "invalid", `${c.name} ${p.pointer}`);
     }
 });

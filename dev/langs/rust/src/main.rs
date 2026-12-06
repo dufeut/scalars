@@ -240,7 +240,10 @@ fn check_models(cases: &Value, fails: &mut Vec<String>) -> (f64, String) {
             fails.push(format!("{what}: model name {:?}", m.name()));
         }
         let ok = c["ok"].as_bool().unwrap();
-        match m.validate(&c["in"]) {
+        // A case marked patch checks patch, which has no is_valid.
+        let patch = c["patch"] == true;
+        let result = if patch { m.patch(&c["in"]) } else { m.validate(&c["in"]) };
+        match result {
             Ok(out) if ok => {
                 if out != c["out"] {
                     fails.push(format!("{what}: out {out}, want {}", c["out"]));
@@ -260,7 +263,7 @@ fn check_models(cases: &Value, fails: &mut Vec<String>) -> (f64, String) {
                 check_text(&what, &e.problems, &e, fails);
             }
         }
-        if m.is_valid(&c["in"]) != ok {
+        if !patch && m.is_valid(&c["in"]) != ok {
             fails.push(format!("{what}: is_valid disagrees with ok"));
         }
     }

@@ -203,7 +203,8 @@ for c in cases["models"]["validate"]:
     if m is None:
         continue
     try:
-        out = m.validate(c["in"])
+        # A case marked patch checks patch, which has no is_valid.
+        out = m.patch(c["in"]) if c.get("patch") else m.validate(c["in"])
     except scalars.ModelError as e:
         if c["ok"]:
             fails.append(f"models.validate {c['name']}: refused: {e}")
@@ -216,7 +217,7 @@ for c in cases["models"]["validate"]:
             fails.append(f"models.validate {c['name']}: passed, want problems {want(c['problems'])}")
         elif json.dumps(out, sort_keys=True) != json.dumps(c["out"], sort_keys=True):
             fails.append(f"models.validate {c['name']}: out {json.dumps(out)}, want {json.dumps(c['out'])}")
-    if m.is_valid(c["in"]) != c["ok"]:
+    if not c.get("patch") and m.is_valid(c["in"]) != c["ok"]:
         fails.append(f"models.validate {c['name']}: is_valid disagrees with ok")
 
 # get takes the exact full name only, and the loaded settings never alias the caller's data.

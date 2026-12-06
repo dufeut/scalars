@@ -181,7 +181,8 @@ for (const c of cases.models.validate) {
     const m = modelOf(c);
     if (m === undefined) continue;
     try {
-        const out = m.validate(c.in);
+        // A case marked patch checks patch, which has no isValid.
+        const out = c.patch ? m.patch(c.in) : m.validate(c.in);
         if (!c.ok) fails.push(`models.validate ${c.name}: passed, want problems ${canon(c.problems)}`);
         else if (canon(out) !== canon(c.out)) fails.push(`models.validate ${c.name}: out ${canon(out)}, want ${canon(c.out)}`);
     } catch (e: any) {
@@ -190,7 +191,7 @@ for (const c of cases.models.validate) {
         else if (canon(e.problems) !== canon(c.problems)) fails.push(`models.validate ${c.name}: problems ${canon(e.problems)}, want ${canon(c.problems)}`);
         else if (!(e instanceof Error) || e.message !== joined(e.problems)) fails.push(`models.validate ${c.name}: ModelError is not an Error joining its problems`);
     }
-    if (m.isValid(c.in) !== c.ok) fails.push(`models.validate ${c.name}: isValid disagrees with ok`);
+    if (!c.patch && m.isValid(c.in) !== c.ok) fails.push(`models.validate ${c.name}: isValid disagrees with ok`);
 }
 if (({} as any).polluted !== undefined || Object.prototype.hasOwnProperty.call(Object.prototype, "polluted")) fails.push("a payload changed Object.prototype");
 

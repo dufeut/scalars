@@ -623,17 +623,16 @@ class _Loader:
 
 
 class Model:
-    """One model of a loaded models file: `validate(payload)` and `is_valid(payload)`. Only `models()` builds one."""
+    """One model of a loaded models file: `validate(payload)`, `is_valid(payload)` and `patch(payload)`. Only
+    `models()` builds one."""
 
-    __slots__ = ("name", "_fields", "_entries", "_root")
+    __slots__ = ("name", "_fields", "_entries")
 
     def __init__(self, key: _Obj, name: str, fields: dict[str, _Field]) -> None:
         _internal_only(key, "Model")
         self.name = name
         self._fields = fields
         self._entries = _b.tuple(fields.items())  # (name, field) in declared order, built once, not per payload
-        self._root = _Field("model", False, model=name)  # the payload itself, a value of this model
-        self._root.target = self
 
     def __repr__(self) -> str:
         return f"<Model {self.name}>"
@@ -655,6 +654,16 @@ class Model:
         except _Stop:
             return False
         return not problems
+
+    def patch(self, payload: _Obj) -> dict[str, _Any]:
+        """A partial update (RFC 7396 JSON Merge Patch, top level): only the keys sent, cleaned. A missing key is left
+        alone, None clears the field (refused unless it's nullable), an unknown key is an error, and a value sent is
+        checked whole, an embedded value included. Raises ModelError listing every problem, sorted."""
+        problems: list[tuple[_Any, Problem]] = []
+        out = _Run(problems, False).root(self, payload, True)
+        if problems:
+            raise ModelError(_sorted(problems))
+        return out  # type: ignore[no-any-return]
 
 
 class _Stop(_b.Exception):
@@ -681,11 +690,23 @@ class _Run:
         segments.reverse()
         self.problems.append(_problem(segments, code, {} if params is None else params, message))
 
-    def root(self, model: Model, payload: _Any) -> _Any:
+    def root(self, model: Model, payload: _Any, partial: bool = False) -> _Any:
         if not _b.isinstance(payload, _b.dict):
             self.report(None, "not_object")
             return None
-        return self.walk(model._root, payload, None, None)
+        return self.object(model, payload, None, partial)
+
+    def object(self, model: Model, v: dict[str, _Any], at: _Any, partial: bool) -> dict[str, _Any]:
+        """A value of `model` at `at`; `partial` (a patch's top level) visits only the keys sent."""
+        fields = model._fields
+        if not fields.keys() >= v.keys():  # one C-level test; the loop below runs only when a key is unknown
+            for k in v:
+                if k not in fields:
+                    self.report((at, k), "unknown_field")
+        walk = self.walk
+        if partial:
+            return {name: walk(sub, v[name], at, name) for name, sub in model._entries if name in v}
+        return {name: walk(sub, v.get(name), at, name) for name, sub in model._entries}
 
     def walk(self, f: _Field, v: _Any, up: _Any, seg: _Any) -> _Any:
         """The cleaned `v`, which sits at segment `seg` under location `up` (the root: both None). Its own location
@@ -719,14 +740,7 @@ class _Run:
             if not _b.isinstance(v, _b.dict):
                 self.report(at, "not_object")
                 return None
-            model: Model = f.target  # type: ignore[assignment]
-            fields = model._fields
-            if not fields.keys() >= v.keys():  # one C-level test; the loop below runs only when a key is unknown
-                for k in v:
-                    if k not in fields:
-                        self.report((at, k), "unknown_field")
-            walk = self.walk
-            return {name: walk(sub, v.get(name), at, name) for name, sub in model._entries}
+            return self.object(f.target, v, at, False)  # type: ignore[arg-type]
         if not _b.isinstance(v, _b.list):
             self.report(at, "not_list")
             return None

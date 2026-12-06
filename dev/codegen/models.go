@@ -970,7 +970,6 @@ type Model struct {
 	name    string
 	fields  map[string]*field
 	entries []entry // built once, not per payload
-	root    *field  // the payload itself, a value of this model
 }
 
 // Name is the model's full "domain:model" name.
@@ -1022,7 +1021,6 @@ func Models(data any) (*ModelSet, error) {
 			m.fields[f] = d.field
 			m.entries = append(m.entries, entry{f, d.field})
 		}
-		m.root = &field{kind: kindModel, model: name, target: m}
 		set.byName[name] = m
 		set.all = append(set.all, name)
 	}
@@ -1043,7 +1041,7 @@ type loc struct {
 	segment
 }
 
-// walker is one Validate or IsValid call. first stops the walk at the first problem.
+// walker is one Validate, IsValid or Patch call. first stops the walk at the first problem.
 type walker struct {
 	problems []located
 	first    bool
@@ -1069,7 +1067,7 @@ func (w *walker) stopped() bool { return w.first && len(w.problems) > 0 }
 // problem, sorted.
 func (m *Model) Validate(payload any) (map[string]any, error) {
 	w := walker{}
-	out := w.root(m, payload)
+	out := w.root(m, payload, false)
 	if len(w.problems) > 0 {
 		return nil, &ModelError{sortedProblems(w.problems)}
 	}
@@ -1079,16 +1077,59 @@ func (m *Model) Validate(payload any) (map[string]any, error) {
 // IsValid reports whether Validate would succeed. It stops at the first problem.
 func (m *Model) IsValid(payload any) bool {
 	w := walker{first: true}
-	w.root(m, payload)
+	w.root(m, payload, false)
 	return len(w.problems) == 0
 }
 
-func (w *walker) root(m *Model, payload any) map[string]any {
-	if _, ok := payload.(map[string]any); !ok {
+// Patch checks a partial update (RFC 7396 JSON Merge Patch, top level) and returns only the keys sent, cleaned. A
+// missing key is left alone, nil clears the field (refused unless it's nullable), an unknown key is an error, and a
+// value sent is checked whole, an embedded value included. Problems come back as a *ModelError, as from Validate.
+func (m *Model) Patch(payload any) (map[string]any, error) {
+	w := walker{}
+	out := w.root(m, payload, true)
+	if len(w.problems) > 0 {
+		return nil, &ModelError{sortedProblems(w.problems)}
+	}
+	return out, nil
+}
+
+func (w *walker) root(m *Model, payload any, partial bool) map[string]any {
+	obj, ok := payload.(map[string]any)
+	if !ok {
 		w.report(nil, "not_object", map[string]any{}, "")
 		return nil
 	}
-	out, _ := w.walk(m.root, payload, nil).(map[string]any)
+	return w.object(m, obj, nil, partial)
+}
+
+// object is a value of model m at location at; partial (a patch's top level) visits only the keys sent.
+func (w *walker) object(model *Model, obj map[string]any, at *loc, partial bool) map[string]any {
+	out := make(map[string]any, len(model.entries))
+	present := 0
+	for _, e := range model.entries {
+		value, has := obj[e.name]
+		if has {
+			present++
+		} else if partial {
+			continue
+		}
+		here := loc{at, key(e.name)}
+		out[e.name] = w.walk(e.field, value, &here)
+		if w.stopped() {
+			return nil
+		}
+	}
+	// Every key is a declared field unless the payload has more keys than the declared ones it holds.
+	if present < len(obj) {
+		for k := range obj {
+			if _, declared := model.fields[k]; !declared {
+				w.report(&loc{at, key(k)}, "unknown_field", map[string]any{}, "")
+				if w.stopped() {
+					return nil
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -1131,32 +1172,7 @@ func (w *walker) walk(f *field, v any, at *loc) any {
 			w.report(at, "not_object", map[string]any{}, "")
 			return nil
 		}
-		model := f.target
-		out := make(map[string]any, len(model.entries))
-		present := 0
-		for _, e := range model.entries {
-			value, has := obj[e.name]
-			if has {
-				present++
-			}
-			here := loc{at, key(e.name)}
-			out[e.name] = w.walk(e.field, value, &here)
-			if w.stopped() {
-				return nil
-			}
-		}
-		// Every key is a declared field unless the payload has more keys than the declared ones it holds.
-		if present < len(obj) {
-			for k := range obj {
-				if _, declared := model.fields[k]; !declared {
-					w.report(&loc{at, key(k)}, "unknown_field", map[string]any{}, "")
-					if w.stopped() {
-						return nil
-					}
-				}
-			}
-		}
-		return out
+		return w.object(f.target, obj, at, false)
 	}
 	list, ok := v.([]any)
 	if !ok {

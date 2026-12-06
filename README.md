@@ -197,6 +197,7 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 | Every model name       | `models.all`           | `models.all`           | `models.All()`         | `models.all()`           |
 | Clean up, then check   | `m.validate(p)`        | `m.validate(p)`        | `m.Validate(p)`        | `m.validate(&p)`         |
 | Just check             | `m.is_valid(p)`        | `m.isValid(p)`         | `m.IsValid(p)`         | `m.is_valid(&p)`         |
+| Check an update        | `m.patch(p)`           | `m.patch(p)`           | `m.Patch(p)`           | `m.patch(&p)`            |
 | A bad file             | `ModelsError`          | `ModelsError`          | `*ModelsError`         | `ModelsError`            |
 | A bad payload          | `ModelError`           | `ModelError`           | `*ModelError`          | `ModelError`             |
 | Problems (both errors) | `e.problems`           | `e.problems`           | `e.Problems`           | `e.problems`             |
@@ -207,6 +208,7 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 - **Python** returns a float for number-kind fields (`3` → `3.0`), as it does for single scalars.
 - Values of `object` and `any` fields come back as given, even inside a list: Python, TypeScript and Go return the input's own object, so the cleaned payload shares it with the payload you passed in. Rust returns a copy. Lists themselves are always new.
 - On success you get the cleaned payload: normalized values, only the declared keys, missing nullable keys as `null`. An entity's `id` is one of them: it comes back as `null` when missing, first where the language keeps key order (Python, TypeScript). A missing key and `null` are the same. A key the model doesn't declare is an error.
+- `patch` checks a partial update, as for an HTTP `PATCH` ([RFC 7396 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396), top level): only the keys sent are checked, and only they come back. A missing key is left alone, `null` clears the field (refused as `required` unless the field is `nullable`), and an unknown key is still an error. A key sent is checked whole: an embedded value (an address) or a list is replaced, never merged, since a value has no identity to edit in place. Merging the result into the stored record is the app's job, and so is checking the merged record with `validate` when a rule spans fields.
 - Every bad field is reported, sorted by location. Limits: models nest at most 64 levels (models and `items` combined), and `get` takes the full `domain:model` name only.
 
 ### Entities, values and links
