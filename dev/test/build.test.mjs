@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
+import ts from "typescript";
 import { build, serialize } from "../build.mjs";
 import { readSource } from "../lib/source.mjs";
 
@@ -73,10 +74,16 @@ test("committed dist matches a fresh build", () => {
     }
 });
 
+test("scalars.js is one file: it imports nothing", () => {
+    // The compiler's own pre-parser finds static imports, re-exports and import() calls.
+    const { importedFiles } = ts.preProcessFile(out.code["ts/scalars.js"], true, true);
+    assert.deepEqual(importedFiles.map((f) => f.fileName), []);
+});
+
 test("README download links use the current version tag", () => {
     const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
     const version = readSource(path.join(root, "src/scalar.yaml")).version;
-    const refs = [...readme.matchAll(/raw\.githubusercontent\.com\/dufeut\/scalars\/([^/\s]+)\//g)].map((m) => m[1]);
+    const refs = [...readme.matchAll(/(?:raw\.githubusercontent\.com\/dufeut\/scalars\/|cdn\.jsdelivr\.net\/gh\/dufeut\/scalars@)([^/\s]+)\//g)].map((m) => m[1]);
     assert.ok(refs.length > 0, "README has no download links");
     for (const ref of refs) assert.equal(ref, `v${version}`, "README link points at the wrong tag: move it with the release");
 });

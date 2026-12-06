@@ -51,25 +51,26 @@ export function int64(n, name, fallback) {
 
 /**
  * The comment block at the top of a generated file, in the file's own comment syntax (by its extension).
- * Go and Rust use the "Code generated ... DO NOT EDIT." form that tooling looks for, then a blank line.
+ * Go and Rust use the "Code generated ... DO NOT EDIT." form that tooling looks for, then a blank line. `from` is the
+ * dist file it is generated from.
  */
-export function header({ file, source, version, requires }) {
+export function header({ file, source, version, requires, from = "dist/scalars.json" }) {
     const ext = path.extname(file);
     const generated = `by dev/codegen/${source}`;
     const name = `${file}, catalogue version ${version}`;
     if (ext === ".go" || ext === ".rs") {
         return [
-            `// Code generated from dist/scalars.json ${generated}. DO NOT EDIT.`,
+            `// Code generated from ${from} ${generated}. DO NOT EDIT.`,
             `// ${name}. Run \`npm run build\` in dev/ to regenerate.`,
             `// ${requires}`,
             "",
             "",
         ].join("\n");
     }
-    const mark = { ".py": "#", ".ts": "//", ".sql": "--" }[ext] ?? fail(`header: no comment syntax for ${file}`);
+    const mark = { ".py": "#", ".ts": "//", ".js": "//", ".sql": "--" }[ext] ?? fail(`header: no comment syntax for ${file}`);
     return [
         `${mark} ${name}.`,
-        `${mark} Generated from dist/scalars.json ${generated}. Do not edit: run \`npm run build\` in dev/.`,
+        `${mark} Generated from ${from} ${generated}. Do not edit: run \`npm run build\` in dev/.`,
         `${mark} ${requires}`,
         "",
     ].join("\n");

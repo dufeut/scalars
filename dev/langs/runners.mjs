@@ -1,4 +1,5 @@
-// Dev-only: the five language runners, shared by run.mjs (the shared cases) and fuzz.mjs (generated cases).
+// Dev-only: the language runners (TypeScript twice: scalars.ts and the compiled scalars.js), shared by run.mjs (the
+// shared cases) and fuzz.mjs (generated cases).
 // Needs node, python (3), go and cargo on PATH.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -16,6 +17,7 @@ export function runners(dist, cases, { postgres = true, tests = true } = {}) {
     const python = spawnSync("python3", ["--version"]).status === 0 ? "python3" : "python";
     return [
         ["ts", process.execPath, ["check.ts", dist, cases], here],
+        ["js", process.execPath, ["check.ts", dist, cases, "scalars.js"], here],
         ["python", python, ["-I", "-X", "utf8", "check.py", dist, cases], here],
         ["go", "go", ["run", ".", dist, cases], path.join(here, "go")],
         ["rust", "cargo", ["run", "--quiet", "--", dist, cases], path.join(here, "rust")],

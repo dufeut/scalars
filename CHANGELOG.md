@@ -4,6 +4,7 @@
 
 ### Added
 - **`patch(payload)` checks a partial update** (RFC 7396 JSON Merge Patch, top level) in all four languages (`Patch` in Go). Only the keys sent are checked and returned; `null` clears a nullable field and is `required` otherwise; unknown keys are still errors; an embedded value or a list sent is checked whole, since values are replaced, never merged. `validate` still requires every non-nullable field, the rule for a whole record.
+- **`dist/ts/scalars.js`**: the TypeScript module compiled to plain ES2022 JavaScript by the TypeScript compiler (`transpileModule`, version pinned in `dev/package-lock.json`), comments kept, still one file with no dependencies. Use it with no build step, or `import()` it at runtime from jsDelivr (raw.githubusercontent.com serves `text/plain`, which browsers refuse as a module). The shared cases run against it as well as `scalars.ts`, and `check:ts` now passes `--erasableSyntaxOnly`, so the compiler can only remove types.
 
 ### Changed (breaking)
 - **A link given something not a string reports `not_id`** ("Must be an id.", `params.type` `uuid_v7`), for a one-link and for each entry of a `many` link. It was `wrong_kind` with the `uuid_v7` error text ("It needs a 7 after the second dash…"), which read as a malformed id when the payload had embedded the record itself. A string that isn't a valid id still reports its reason (`pattern`, `too_short`, …).

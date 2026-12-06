@@ -1,12 +1,13 @@
-// Imports the generated dist/ts/scalars.ts and checks every example plus cases.json.
-// Run: node check.ts <dist/scalars.json> <cases.json>
+// Imports the generated dist/ts/scalars.ts (or scalars.js, the same module compiled) and checks every example plus
+// cases.json. Run: node check.ts <dist/scalars.json> <cases.json> [scalars.ts | scalars.js]
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [distPath, casesPath] = process.argv.slice(2);
-const mod = await import(pathToFileURL(path.join(path.dirname(path.resolve(distPath)), "ts", "scalars.ts")).href).catch((e: Error) => {
-    console.log(`ts: cannot import the generated scalars.ts: ${e.message}`);
+const [distPath, casesPath, file = "scalars.ts"] = process.argv.slice(2);
+const lang = path.extname(file).slice(1);
+const mod = await import(pathToFileURL(path.join(path.dirname(path.resolve(distPath)), "ts", file)).href).catch((e: Error) => {
+    console.log(`${lang}: cannot import the generated ${file}: ${e.message}`);
     process.exit(1);
 });
 const { Scalar, ScalarError, Reason } = mod;
@@ -282,5 +283,5 @@ try {
     fails.push(`models: with Object.prototype frozen, validate threw ${e?.message ?? e}`);
 }
 
-console.log(fails.length ? fails.join("\n") : `ts: ok, ${Object.keys(types).length} types, slowest hostile ${slowest.type} ${slowest.ms.toFixed(1)} ms, slowest models hostile ${modelsSlowest.kind} ${modelsSlowest.ms.toFixed(1)} ms`);
+console.log(fails.length ? fails.join("\n") : `${lang}: ok, ${Object.keys(types).length} types, slowest hostile ${slowest.type} ${slowest.ms.toFixed(1)} ms, slowest models hostile ${modelsSlowest.kind} ${modelsSlowest.ms.toFixed(1)} ms`);
 process.exit(fails.length ? 1 : 0);

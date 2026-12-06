@@ -1,5 +1,7 @@
 // Emits dist/ts/scalars.ts: the hand-written engine (engine.ts, then models.ts) followed by one generated record per type.
-import { header, readEngine } from "./common.mjs";
+// Also dist/ts/scalars.js, the same module compiled by the TypeScript compiler, for plain JavaScript and runtime import().
+import ts from "typescript";
+import { fail, header, readEngine } from "./common.mjs";
 import { identifiers, metaFields, paramRules, pascal } from "./model.mjs";
 import { ID_FIELD, ID_TYPE, LINK_KEYWORD, MAX_DEPTH, NAME, REF, VALUE_KEY } from "../lib/models.mjs";
 
@@ -8,6 +10,25 @@ export const RESERVED_TS = ["get", "all", "models", "__proto__"];
 
 /** The hand-written engine: the scalars, then the models (which read `PARAM_RULES` and `ERRORS`, emitted below). */
 const ENGINE = `${readEngine("engine.ts")}\n${readEngine("models.ts")}`;
+/**
+ * How scalars.ts becomes scalars.js: ES2022 like `check:ts`, kept an ES module, comments kept. The module's syntax is
+ * erasable only, so the compiler removes the types and rewrites nothing else.
+ */
+const JS_OPTIONS = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ES2022,
+    verbatimModuleSyntax: true,
+    useDefineForClassFields: true,
+    newLine: ts.NewLineKind.LineFeed,
+};
+
+/** `body` (TypeScript) compiled to JavaScript by the TypeScript compiler. Fails the build on any diagnostic. */
+function compile(body) {
+    const out = ts.transpileModule(body, { compilerOptions: JS_OPTIONS, fileName: "scalars.ts", reportDiagnostics: true });
+    const problems = out.diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, " "));
+    return problems.length ? fail(`scalars.ts does not compile to JavaScript: ${problems.join("; ")}`) : out.outputText;
+}
+
 const NATIVE = { text: "string", integer: "number", number: "number", boolean: "boolean", object: "Record<string, unknown>", array: "unknown[]", any: "unknown" };
 
 /** A TS literal for a JSON value. JSON text is valid TS, so every backslash survives. */
@@ -63,7 +84,7 @@ const VALUE_KEY = ${lit(VALUE_KEY)};
 const NAME_PATTERN = ${lit(NAME.source)};
 const REF_PATTERN = ${lit(REF.source)};
 `;
-    const source = `${top}${ENGINE}
+    const body = `${ENGINE}
 ${tables}
 ${names}
 
@@ -88,5 +109,9 @@ const every: readonly Scalar<unknown>[] = [${every}];
 
 export default scalars;
 `;
-    return { "ts/scalars.ts": source };
+    const js = header({
+        file: "scalars.js", source: "ts.mjs", version, from: "dist/ts/scalars.ts",
+        requires: `An ES2022 module for browsers and Node >= 22, compiled by TypeScript ${ts.version}. No dependencies.`,
+    });
+    return { "ts/scalars.ts": `${top}${body}`, "ts/scalars.js": `${js}${compile(body)}` };
 }
