@@ -94,14 +94,14 @@ That's it. Every type in the table below is there the same way: `scalars.uuid`, 
 
 ## What each type gives you
 
-|                         | Python                     | TypeScript                 | Go                          | Rust                       | Postgres                       |
-| ----------------------- | -------------------------- | -------------------------- | --------------------------- | -------------------------- | ------------------------------ |
-| Clean up, then check    | `validate(v)` (raises)     | `validate(v)` (throws)     | `Validate(v)` → `(v, err)`  | `validate(v)` → `Result`   | column type `scalars.<type>` (no clean-up) |
-| Just check              | `is_valid(v)`              | `isValid(v)`               | `IsValid(v)`                | `is_valid(v)`              | `scalars.is_<type>(v)`         |
-| Why it failed           | `e.reason` (`Reason.*`)    | `e.reason` (`Reason`)      | `e.Reason` (`Reason*`)      | `e.reason` (`Reason`, `.as_str()`) | `scalars.<type>_reason(v)` (NULL when valid) |
-| Only clean up           | `normalize(s)`             | `normalize(s)`             | `Normalize(s)` (text types) | `normalize(s)` (text types) | in the app                    |
-| Find a type by any name | `scalars.get("money")`     | `scalars.get("money")`     | `scalars.Get("money")`      | `scalars::get("money")`    | —                              |
-| Every type              | `scalars.all`              | `scalars.all`              | `scalars.All`               | `scalars::ALL`             | —                              |
+|                         | Python                  | TypeScript             | Go                          | Rust                               | Postgres                                     |
+| ----------------------- | ----------------------- | ---------------------- | --------------------------- | ---------------------------------- | -------------------------------------------- |
+| Clean up, then check    | `validate(v)` (raises)  | `validate(v)` (throws) | `Validate(v)` → `(v, err)`  | `validate(v)` → `Result`           | column type `scalars.<type>` (no clean-up)   |
+| Just check              | `is_valid(v)`           | `isValid(v)`           | `IsValid(v)`                | `is_valid(v)`                      | `scalars.is_<type>(v)`                       |
+| Why it failed           | `e.reason` (`Reason.*`) | `e.reason` (`Reason`)  | `e.Reason` (`Reason*`)      | `e.reason` (`Reason`, `.as_str()`) | `scalars.<type>_reason(v)` (NULL when valid) |
+| Only clean up           | `normalize(s)`          | `normalize(s)`         | `Normalize(s)` (text types) | `normalize(s)` (text types)        | in the app                                   |
+| Find a type by any name | `scalars.get("money")`  | `scalars.get("money")` | `scalars.Get("money")`      | `scalars::get("money")`            | —                                            |
+| Every type              | `scalars.all`           | `scalars.all`          | `scalars.All`               | `scalars::ALL`                     | —                                            |
 
 Each type also carries its `label`, `hint` and `error` text, ready to show in a form.
 
@@ -121,28 +121,50 @@ Always three levels: domain → model → field. A field is a type name, a value
     "user": { "email": "email" }
   },
   "billing": {
-    "address": { "$value": true, "street": { "type": "string", "length": 200 }, "country": "country" },
+    "address": {
+      "$value": true,
+      "street": { "type": "string", "length": 200 },
+      "country": "country"
+    },
     "invoice": {
       "status": { "type": "enum", "values": ["draft", "sent", "paid"] },
-      "total":  { "type": "decimal", "precision": 12, "scale": 2 },
-      "note":   { "type": "text", "nullable": true }
+      "total": { "type": "decimal", "precision": 12, "scale": 2 },
+      "note": { "type": "text", "nullable": true }
     }
   },
   "shop": {
-    "tag":       { "name": "string" },
+    "tag": { "name": "string" },
     "line_item": { "$value": true, "sku": "gtin", "qty": "int32" },
     "order": {
       "customer": { "type": "link", "to": "auth:user" },
-      "bill_to":  "billing:address",
-      "items":    { "type": "array", "items": "line_item" },
-      "tags":     { "type": "link", "to": "tag", "many": true },
-      "status":   "billing:invoice.status"
+      "bill_to": "billing:address",
+      "items": { "type": "array", "items": "line_item" },
+      "tags": { "type": "link", "to": "tag", "many": true },
+      "status": "billing:invoice.status"
     }
   }
 }
 ```
 
 Load it, get a model, validate. The three lines are the same everywhere; `payload` is a parsed JSON object like `{"customer": "018f4b2c-9c1e-7a3b-8f2d-1a2b3c4d5e6f", "bill_to": {"street": "1 Main St", "country": " us "}, "items": [{"sku": "4006381333931", "qty": 2}], "tags": [], "status": "sent"}`.
+
+**Payload**
+
+```json
+{
+  "customer": "018f4b2c-9c1e-7a3b-8f2d-1a2b3c4d5e6f",
+  "tags": ["018f4b2c-9c1e-7a3b-8f2d-1a2b3c4d5e70"],
+  "status": "paid",
+  "bill_to": {
+    "street": "123 Main Street",
+    "country": " us "
+  },
+  "items": [
+    { "sku": "4006381333931", "qty": 2 },
+    { "sku": "4006381333931", "qty": 1 }
+  ]
+}
+```
 
 ```python
 models = scalars.models(data)            # raises ModelsError listing every problem in the file
@@ -168,16 +190,16 @@ let order = models.get("shop:order").unwrap(); // None if there's no such model
 let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payload
 ```
 
-|                         | Python                  | TypeScript              | Go                         | Rust                      |
-| ----------------------- | ----------------------- | ----------------------- | -------------------------- | ------------------------- |
-| Load a file             | `scalars.models(data)`  | `scalars.models(data)`  | `scalars.Models(data)`     | `scalars::models(&data)`  |
-| Find a model            | `models.get(name)`      | `models.get(name)`      | `models.Get(name)`         | `models.get(name)`        |
-| Every model name        | `models.all`            | `models.all`            | `models.All()`             | `models.all()`            |
-| Clean up, then check    | `m.validate(p)`         | `m.validate(p)`         | `m.Validate(p)`            | `m.validate(&p)`          |
-| Just check              | `m.is_valid(p)`         | `m.isValid(p)`          | `m.IsValid(p)`             | `m.is_valid(&p)`          |
-| A bad file              | `ModelsError`           | `ModelsError`           | `*ModelsError`             | `ModelsError`             |
-| A bad payload           | `ModelError`            | `ModelError`            | `*ModelError`              | `ModelError`              |
-| Problems (both errors)  | `e.problems`            | `e.problems`            | `e.Problems`               | `e.problems`              |
+|                        | Python                 | TypeScript             | Go                     | Rust                     |
+| ---------------------- | ---------------------- | ---------------------- | ---------------------- | ------------------------ |
+| Load a file            | `scalars.models(data)` | `scalars.models(data)` | `scalars.Models(data)` | `scalars::models(&data)` |
+| Find a model           | `models.get(name)`     | `models.get(name)`     | `models.Get(name)`     | `models.get(name)`       |
+| Every model name       | `models.all`           | `models.all`           | `models.All()`         | `models.all()`           |
+| Clean up, then check   | `m.validate(p)`        | `m.validate(p)`        | `m.Validate(p)`        | `m.validate(&p)`         |
+| Just check             | `m.is_valid(p)`        | `m.isValid(p)`         | `m.IsValid(p)`         | `m.is_valid(&p)`         |
+| A bad file             | `ModelsError`          | `ModelsError`          | `*ModelsError`         | `ModelsError`            |
+| A bad payload          | `ModelError`           | `ModelError`           | `*ModelError`          | `ModelError`             |
+| Problems (both errors) | `e.problems`           | `e.problems`           | `e.Problems`           | `e.problems`             |
 
 - `data` is already-parsed JSON. The library never reads files, so write your models file in YAML or anything else and parse it yourself.
 - **Go:** payloads and models data must be what `encoding/json` produces: `map[string]any`, `[]any`, `float64`, `string`, `bool`, `nil`. A hand-built `int`, `[]string` or `map[string]string` is refused, and `json.Number` (`Decoder.UseNumber`) isn't supported.
@@ -195,12 +217,12 @@ The split is domain-driven design's: an **entity** has an identity of its own (a
 - Only a value can be embedded: as a field (`"bill_to": "billing:address"`), as `items`, or through a field it copies. Embedding an entity is refused when the file loads (`not_value`): link to it instead.
 - A link is `{ "type": "link", "to": "auth:user", ...settings }`. Its value is the target's id, checked and cleaned exactly like a `uuid_v7` field, except that anything not a string (the record itself, say) is `not_id`.
 
-| Setting         | Meaning                                                                    | Checked by `validate`                                        |
-| --------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `to` (required) | The entity it points at, `[domain:]model`, found where the link is written | —                                                            |
+| Setting         | Meaning                                                                    | Checked by `validate`                                           |
+| --------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `to` (required) | The entity it points at, `[domain:]model`, found where the link is written | —                                                               |
 | `many`          | `true`: many-to-many. The value is a list of ids                           | each entry a `uuid_v7`, never `null`; no id twice (`duplicate`) |
-| `one`           | `true`: one-to-one. At most one record links to each target                | no: that spans records                                       |
-| `nullable`      | The link (or the whole list) may be missing or `null`                      | yes                                                          |
+| `one`           | `true`: one-to-one. At most one record links to each target                | no: that spans records                                          |
+| `nullable`      | The link (or the whole list) may be missing or `null`                      | yes                                                             |
 
 With neither `many` nor `one`, a link is many-to-one: each order has one customer, a customer has many orders. `many` and `one` together are refused. Only the side holding the id declares the link; the reverse (a user's orders) is for whatever reads the file to derive. A many-to-many whose pairing has data of its own is an entity with two links: `"post_tag": { "post": { "type": "link", "to": "post" }, "tag": { "type": "link", "to": "tag" }, "added_at": "date_time" }`. A link holds an id, not the target's contents, so links never make a cycle and add no nesting level: `"parent": { "type": "link", "to": "category", "nullable": true }` inside `category` is fine. A list of links is `many: true`, never an `array` of links.
 
@@ -208,12 +230,12 @@ With neither `many` nor `one`, a link is many-to-one: each order has one custome
 
 ### References
 
-| Written as              | Means                                                            |
-| ----------------------- | ---------------------------------------------------------------- |
+| Written as              | Means                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------- |
 | `email`                 | a built-in type (canonical name, no aliases), else a model in the same domain |
-| `invoice.total`         | a field of a model in the same domain (its type and settings, copied) |
-| `billing:address`       | a model in another domain                                        |
-| `billing:invoice.total` | a field of a model in another domain                             |
+| `invoice.total`         | a field of a model in the same domain (its type and settings, copied)         |
+| `billing:address`       | a model in another domain                                                     |
+| `billing:invoice.total` | a field of a model in another domain                                          |
 
 Settings written next to a reference override the copied ones: `{ "type": "billing:invoice.note", "nullable": false }`. A copied link keeps the target it names where it's written, and takes `to`, `many` and `one` overrides like any setting: `{ "type": "shop:order.customer", "nullable": true }`. Names are lowercase snake_case. A model can't share a name with a type, and cycles are refused. A top-level `"$schema"` key is ignored, so an editor can check the file against [`schema/models.schema.json`](schema/models.schema.json).
 
@@ -221,15 +243,15 @@ Settings written next to a reference override the copied ones: `{ "type": "billi
 
 `validate` rejects what the matching Postgres column would refuse, no more.
 
-| Setting                | Rule                                                                              |
-| ---------------------- | --------------------------------------------------------------------------------- |
-| `length`               | At most this many characters (code points).                                       |
-| `values`               | Exactly one of the listed strings (required on `enum`).                           |
-| `precision`, `scale`   | Fits Postgres `numeric(p, s)`: extra fraction digits are fine (Postgres rounds), too many integer digits are not. The value comes back unchanged. |
-| `nullable`             | `null` or a missing key is accepted only when `true`.                             |
-| `items`                | On `array`: a field definition for each entry (required).                         |
-| `to`, `many`, `one`    | On `link`: see [Entities, values and links](#entities-values-and-links).          |
-| `fractional_seconds`   | Accepted, not checked: Postgres rounds and never refuses.                         |
+| Setting              | Rule                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `length`             | At most this many characters (code points).                                                                                                       |
+| `values`             | Exactly one of the listed strings (required on `enum`).                                                                                           |
+| `precision`, `scale` | Fits Postgres `numeric(p, s)`: extra fraction digits are fine (Postgres rounds), too many integer digits are not. The value comes back unchanged. |
+| `nullable`           | `null` or a missing key is accepted only when `true`.                                                                                             |
+| `items`              | On `array`: a field definition for each entry (required).                                                                                         |
+| `to`, `many`, `one`  | On `link`: see [Entities, values and links](#entities-values-and-links).                                                                          |
+| `fractional_seconds` | Accepted, not checked: Postgres rounds and never refuses.                                                                                         |
 
 Loading the file refuses:
 
@@ -266,8 +288,18 @@ A bad models file raises `ModelsError` with the same shape, pointing into the fi
   "title": "Your order has errors",
   "status": 422,
   "errors": [
-    { "pointer": "/items/0/qty", "code": "wrong_kind", "params": { "type": "int32" }, "message": "Please use a whole number, like 42." },
-    { "pointer": "/status", "code": "not_allowed", "params": { "type": "enum", "values": ["draft", "sent", "paid"] }, "message": "Must be one of: draft, sent, paid." }
+    {
+      "pointer": "/items/0/qty",
+      "code": "wrong_kind",
+      "params": { "type": "int32" },
+      "message": "Please use a whole number, like 42."
+    },
+    {
+      "pointer": "/status",
+      "code": "not_allowed",
+      "params": { "type": "enum", "values": ["draft", "sent", "paid"] },
+      "message": "Must be one of: draft, sent, paid."
+    }
   ]
 }
 ```
@@ -329,11 +361,11 @@ Need something more specific? There are 42 more **advanced** and **domain** type
 
 The language files only validate. For everything else, read the JSON:
 
-| You want to…                                    | Use                                                                                           |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Build a form, a tool or a code generator        | [`dist/scalars.json`](dist/scalars.json): every type fully resolved, nothing to look up       |
-| Reference the types from an OpenAPI document    | [`dist/openapi.json`](dist/openapi.json): one JSON Schema per type under `components.schemas` |
-| Check one of these files in your editor         | [`schema/`](schema/): a JSON Schema for each                                                  |
+| You want to…                                 | Use                                                                                           |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Build a form, a tool or a code generator     | [`dist/scalars.json`](dist/scalars.json): every type fully resolved, nothing to look up       |
+| Reference the types from an OpenAPI document | [`dist/openapi.json`](dist/openapi.json): one JSON Schema per type under `components.schemas` |
+| Check one of these files in your editor      | [`schema/`](schema/): a JSON Schema for each                                                  |
 
 One type in `dist/scalars.json` (shortened):
 
