@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-12-06
 
 ### Added
 - **`patch(payload)` checks a partial update** (RFC 7396 JSON Merge Patch, top level) in all four languages (`Patch` in Go). Only the keys sent are checked and returned; `null` clears a nullable field and is `required` otherwise; unknown keys are still errors; an embedded value or a list sent is checked whole, since values are replaced, never merged. `validate` still requires every non-nullable field, the rule for a whole record.

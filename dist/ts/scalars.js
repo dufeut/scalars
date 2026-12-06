@@ -1,4 +1,4 @@
-// scalars.js, catalogue version 0.9.0.
+// scalars.js, catalogue version 0.10.0.
 // Generated from dist/ts/scalars.ts by dev/codegen/ts.mjs. Do not edit: run `npm run build` in dev/.
 // An ES2022 module for browsers and Node >= 22, compiled by TypeScript 5.9.3. No dependencies.
 /**
