@@ -22,7 +22,8 @@ scalars.email.is_valid("user@example.com")  # True
 try:
     scalars.phone.validate("4155552671")
 except scalars.ScalarError as e:
-    print(e)  # "Start with + and the country code, no spaces, like +14155552671."
+    print(e)         # "Start with + and the country code, no spaces, like +14155552671."
+    print(e.reason)  # "pattern": the code to translate by
 ```
 
 **TypeScript** (5.6 or newer, or Node 22.18 or newer; no dependencies)
@@ -39,7 +40,7 @@ scalars.email.isValid("user@example.com"); // true
 try {
   scalars.phone.validate("4155552671");
 } catch (e) {
-  if (e instanceof ScalarError) console.log(e.message);
+  if (e instanceof ScalarError) console.log(e.message, e.reason); // the type's error text, "pattern"
 }
 ```
 
@@ -57,7 +58,7 @@ import "scalars"
 
 s, _ := scalars.Country.Validate(" us ")        // "US"
 ok := scalars.Email.IsValid("user@example.com") // true
-_, err := scalars.Phone.Validate("4155552671")  // err.Error() is the type's error text
+_, err := scalars.Phone.Validate("4155552671")  // err.Error() is the type's error text; err.(*scalars.ScalarError).Reason is "pattern"
 ```
 
 **Rust** (1.80 or newer, needs the `regex` and `serde_json` crates)
@@ -72,7 +73,7 @@ mod scalars;
 
 let s = scalars::COUNTRY.validate(" us ").unwrap(); // "US"
 let ok = scalars::EMAIL.is_valid("user@example.com"); // true
-let err = scalars::PHONE.validate("4155552671"); // Err(ScalarError): displays the type's error text
+let err = scalars::PHONE.validate("4155552671"); // Err(ScalarError): displays the type's error text; .reason.as_str() is "pattern"
 ```
 
 **Postgres** (16 or newer, plain SQL, no extensions, so it runs on managed hosts too)
@@ -104,7 +105,9 @@ That's it. Every type in the table below is there the same way: `scalars.uuid`, 
 
 Each type also carries its `label`, `hint` and `error` text, ready to show in a form.
 
-A failed `validate` says why with one reason from a fixed set: `wrong_kind`, `malformed`, `too_long`, `too_short`, `pattern`, `out_of_range`, `check`, `not_in_list`. When a value breaks several rules you get the first one checked, in that order, the same in all five languages. The set, its order and each meaning are `$meta.reasons` in `dist/scalars.json`. The error's message stays the type's `error` text.
+A failed `validate` raises `ScalarError` (only models errors have `problems`). Its message is the type's `error` text, its `scalar` is the type, and its `reason` is a code from a fixed set: `wrong_kind`, `malformed`, `too_long`, `too_short`, `pattern`, `out_of_range`, `check`, `not_in_list`. The reason is a plain string in every language (Rust: `.as_str()`), and it is the same code a models problem carries for that field. When a value breaks several rules you get the first one checked, in that order, the same in all five languages. The set, its order and each meaning are `$meta.reasons` in `dist/scalars.json`.
+
+To translate a single value's error, key your catalogue by the type's name and the reason (`phone` + `pattern`), or by the name alone for one message per type. The [Errors](#errors) section does the same for models.
 
 ## Models: check a whole payload
 
@@ -174,7 +177,7 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 | Just check              | `m.is_valid(p)`         | `m.isValid(p)`          | `m.IsValid(p)`             | `m.is_valid(&p)`          |
 | A bad file              | `ModelsError`           | `ModelsError`           | `*ModelsError`             | `ModelsError`             |
 | A bad payload           | `ModelError`            | `ModelError`            | `*ModelError`              | `ModelError`              |
-| Each error's problems   | `e.problems`            | `e.problems`            | `e.Problems`               | `e.problems`              |
+| Problems (both errors)  | `e.problems`            | `e.problems`            | `e.Problems`               | `e.problems`              |
 
 - `data` is already-parsed JSON. The library never reads files, so write your models file in YAML or anything else and parse it yourself.
 - **Go:** payloads and models data must be what `encoding/json` produces: `map[string]any`, `[]any`, `float64`, `string`, `bool`, `nil`. A hand-built `int`, `[]string` or `map[string]string` is refused, and `json.Number` (`Decoder.UseNumber`) isn't supported.
@@ -254,7 +257,7 @@ A field whose value fails its type reports the reason `validate` gives as its co
 
 A bad models file raises `ModelsError` with the same shape, pointing into the file (`/billing/invoice/total/precision`). Its codes are `not_object`, `bad_name`, `type_name` (a model named like a type), `reserved` (a field named `id`, a model named `link`), `unresolved`, `alias`, `unknown_setting`, `bad_setting`, `missing_setting`, `conflicting_setting` (`many` with `one`), `misplaced` (a link under `items`), `not_value` (an embedded entity), `not_entity` (a link to a value, a type or a field) and `cycle`, plus `too_deep` for nesting past 64 levels. All the templates are in `$meta.errors` in `dist/scalars.json`.
 
-**Translating:** key a catalogue by `code` and fill in the `{params}`; for a code with no template, key by `params.type` (and the code, if you want a message per reason). Problems drop into an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) response unchanged:
+**Translating:** key a catalogue by `code` and fill in the `{params}`; for a code with no template, key by `params.type` (and the code, if you want a message per reason). That is the same key as a single value's `ScalarError`: `e.scalar.name` and `e.reason`. Problems drop into an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) response unchanged:
 
 ```json
 {
