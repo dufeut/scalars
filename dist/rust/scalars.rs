@@ -1853,7 +1853,7 @@ impl<'m> Walker<'m> {
         };
         match field.kind {
             FieldKind::Type { kind, meta, .. } => {
-                let Some(out) = self.scalar(kind, meta, v, at) else {
+                let Some(out) = self.scalar(kind, meta, v, at, false) else {
                     return Value::Null;
                 };
                 if let Some(s) = out.as_str() {
@@ -1864,7 +1864,7 @@ impl<'m> Walker<'m> {
             // A link without `many` is checked exactly as a field of its id type.
             FieldKind::Link { many: false, .. } => {
                 let (kind, meta) = self.arena.id_type;
-                self.scalar(kind, meta, v, at).unwrap_or(Value::Null)
+                self.scalar(kind, meta, v, at, true).unwrap_or(Value::Null)
             }
             FieldKind::Link { many: true, .. } => self.ids(v, at),
             FieldKind::Model(model) => match v.as_object() {
@@ -1898,16 +1898,23 @@ impl<'m> Walker<'m> {
     }
 
     /// The typed scalar's cleaned `v`, or None after reporting its failure: the reason is the code; a type-level
-    /// too_long reads like the field's, with the type's limit as max.
+    /// too_long reads like the field's, with the type's limit as max. A link given something not a string (the
+    /// record itself, say) is not_id.
     fn scalar(
         &mut self,
         kind: Kind,
         meta: &'static Meta,
         v: &Value,
         at: Option<&Loc<'_>>,
+        link: bool,
     ) -> Option<Value> {
         match check(kind, v) {
             Ok(out) => Some(out),
+            Err(Reason::WrongKind) if link => {
+                let p = params([("type", meta.name.into())]);
+                self.report(at, "not_id", p, None);
+                None
+            }
             Err(reason) => {
                 let mut p = params([("type", meta.name.into())]);
                 if let (Reason::TooLong, Kind::Text(t)) = (reason, kind) {
@@ -1938,7 +1945,7 @@ impl<'m> Walker<'m> {
                 self.report(Some(&here), "required", Map::new(), None);
                 Value::Null
             } else {
-                let clean = self.scalar(kind, meta, x, Some(&here));
+                let clean = self.scalar(kind, meta, x, Some(&here), true);
                 if let Some(id) = clean.as_ref().and_then(Value::as_str) {
                     if !seen.insert(id.to_owned()) {
                         let p = params([("type", meta.name.into())]);
@@ -2120,6 +2127,7 @@ static ERRORS: &[(&str, &str)] = &[
         "Too many digits for precision {precision}, scale {scale}.",
     ),
     ("duplicate", "Listed twice."),
+    ("not_id", "Must be an id."),
     (
         "bad_name",
         "Names are lowercase letters, digits and underscores, starting with a letter.",

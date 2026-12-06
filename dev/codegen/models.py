@@ -700,7 +700,7 @@ class _Run:
             t: Scalar[_Any] = f.type  # type: ignore[assignment]
             r = t._check(v)
             if _b.isinstance(r, _Failure):
-                self.failure(t, r, _at(up, seg))
+                self.failure(t, r, _at(up, seg), kind == _LINK_KEYWORD)
                 return None
             if f.limited:
                 length = f.length
@@ -734,9 +734,12 @@ class _Run:
         walk = self.walk
         return [walk(items, x, at, i) for i, x in _b.enumerate(v)]
 
-    def failure(self, t: Scalar[_Any], r: _Failure, at: _Any) -> None:
+    def failure(self, t: Scalar[_Any], r: _Failure, at: _Any, link: bool) -> None:
         """Reports a scalar's failure: the reason is the code; a type-level too_long reads like the field's, with the
-        type's limit as max."""
+        type's limit as max. A link given something not a string (the record itself, say) is not_id."""
+        if link and r.reason == Reason.WRONG_KIND:
+            self.report(at, "not_id", {"type": t.name})
+            return
         params: dict[str, _Any] = {"type": t.name}
         if r.reason == Reason.TOO_LONG:
             params["max"] = t._max_len
@@ -757,7 +760,7 @@ class _Run:
                 continue
             r = t._check(x)
             if _b.isinstance(r, _Failure):
-                self.failure(t, r, (at, i))
+                self.failure(t, r, (at, i), True)
                 out.append(None)
                 continue
             if r in seen:

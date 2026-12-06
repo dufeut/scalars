@@ -193,7 +193,7 @@ The split is domain-driven design's: an **entity** has an identity of its own (a
 
 - Every model is an entity unless it says `"$value": true` (the one `$` key a model may hold; `false` or left out means an entity). An entity has an implicit field `id`, a `uuid_v7`. A payload may leave it out or send `null` (a record not saved yet); when present it's checked like any `uuid_v7`. No model may declare a field named `id`.
 - Only a value can be embedded: as a field (`"bill_to": "billing:address"`), as `items`, or through a field it copies. Embedding an entity is refused when the file loads (`not_value`): link to it instead.
-- A link is `{ "type": "link", "to": "auth:user", ...settings }`. Its value is the target's id, checked and cleaned exactly like a `uuid_v7` field.
+- A link is `{ "type": "link", "to": "auth:user", ...settings }`. Its value is the target's id, checked and cleaned exactly like a `uuid_v7` field, except that anything not a string (the record itself, say) is `not_id`.
 
 | Setting         | Meaning                                                                    | Checked by `validate`                                        |
 | --------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -252,6 +252,7 @@ Each problem is `{ pointer, code, params, message }`: an RFC 6901 JSON Pointer i
 | `not_allowed`     | `type`, `values`             | `Must be one of: {values}.`                                 |
 | `too_many_digits` | `type`, `precision`, `scale` | `Too many digits for precision {precision}, scale {scale}.` |
 | `duplicate`       | `type`                       | `Listed twice.` (an id repeated in a `many` link)           |
+| `not_id`          | `type`                       | `Must be an id.` (a link given an object, a number, …)      |
 
 A field whose value fails its type reports the reason `validate` gives as its code: `wrong_kind`, `malformed`, `too_short`, `pattern`, `out_of_range`, `check` or `not_in_list` (the list and its order are `$meta.reasons`). The message rule is one: a code with a template in `$meta.errors` uses it, any other uses the type's `error`. So `too_long` reads `At most {max} characters.` whether the limit is the type's own (`char` given `"ab"`: `max` 1) or the field's `length`. Every problem on a type field carries `params.type`.
 

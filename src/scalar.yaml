@@ -100,6 +100,7 @@ $defs:
     not_allowed: 'Must be one of: {values}.'
     too_many_digits: Too many digits for precision {precision}, scale {scale}.
     duplicate: Listed twice.
+    not_id: Must be an id.
     bad_name: Names are lowercase letters, digits and underscores, starting with a letter.
     type_name: A model can't take a type's name.
     reserved: This name is reserved.

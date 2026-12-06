@@ -1109,7 +1109,7 @@ func (w *walker) walk(f *field, v any, at *loc) any {
 		t := f.typ
 		r, reason := check(t.scalar, v)
 		if reason != "" {
-			w.failure(at, t, reason)
+			w.failure(at, t, reason, f.kind == kindLink)
 			return nil
 		}
 		if f.limited {
@@ -1175,8 +1175,12 @@ func (w *walker) walk(f *field, v any, at *loc) any {
 }
 
 // failure reports a scalar's failure: the reason is the code; a type-level too_long reads like the field's, with
-// the type's limit as max.
-func (w *walker) failure(at *loc, t *typeInfo, reason Reason) {
+// the type's limit as max. A link given something not a string (the record itself, say) is not_id.
+func (w *walker) failure(at *loc, t *typeInfo, reason Reason, link bool) {
+	if link && reason == ReasonWrongKind {
+		w.report(at, "not_id", map[string]any{"type": t.meta.Name}, "")
+		return
+	}
 	params := map[string]any{"type": t.meta.Name}
 	if reason == ReasonTooLong {
 		params["max"] = int64(t.scalar.(*TextScalar).maxLen)
@@ -1199,7 +1203,7 @@ func (w *walker) ids(t *typeInfo, v any, at *loc) any {
 		if x == nil {
 			w.report(&here, "required", map[string]any{}, "")
 		} else if r, reason := check(t.scalar, x); reason != "" {
-			w.failure(&here, t, reason)
+			w.failure(&here, t, reason, true)
 		} else {
 			id := r.(string)
 			if _, dup := seen[id]; dup {

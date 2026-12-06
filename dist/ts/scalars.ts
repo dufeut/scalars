@@ -1071,7 +1071,7 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
         const t = f.type as Scalar<unknown>;
         const r = t["run"](v);
         if (r instanceof Failure) {
-            reportFailure(problems, seg === undefined ? up : { up, seg }, t, r);
+            reportFailure(problems, seg === undefined ? up : { up, seg }, t, r, f.kind === LINK_KEYWORD);
             return null;
         }
         if (f.limited) {
@@ -1115,8 +1115,12 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
     return out;
 }
 
-/** A scalar's failure: the reason is the code; a type-level too_long reads like the field's, with the type's limit as max. */
-function reportFailure(problems: Located[] | null, at: Loc | null, t: Scalar<unknown>, r: Failure): void {
+/**
+ * A scalar's failure: the reason is the code; a type-level too_long reads like the field's, with the type's limit as max.
+ * A link given something not a string (the record itself, say) is not_id.
+ */
+function reportFailure(problems: Located[] | null, at: Loc | null, t: Scalar<unknown>, r: Failure, link: boolean): void {
+    if (link && r.reason === Reason.WrongKind) return report(problems, at, "not_id", { type: t.name });
     const params = r.reason === Reason.TooLong ? { type: t.name, max: t["maxLen"] } : { type: t.name };
     report(problems, at, r.reason, params, t.error);
 }
@@ -1138,7 +1142,7 @@ function walkIds(t: Scalar<unknown>, v: unknown, at: Loc | null, problems: Locat
         }
         const r = t["run"](e);
         if (r instanceof Failure) {
-            reportFailure(problems, { up: at, seg: i }, t, r);
+            reportFailure(problems, { up: at, seg: i }, t, r, true);
             continue;
         }
         if (seen.has(r)) report(problems, { up: at, seg: i }, "duplicate", { type: t.name });
@@ -1260,7 +1264,7 @@ const FAIL = {
 const PARAM_RULES: Readonly<Record<string, ParamRule>> = {"length":{"kind":"integer","minimum":1,"maximum":10485760,"minItems":null,"maxItemBytes":null},"precision":{"kind":"integer","minimum":1,"maximum":1000,"minItems":null,"maxItemBytes":null},"scale":{"kind":"integer","minimum":-1000,"maximum":1000,"minItems":null,"maxItemBytes":null},"fractional_seconds":{"kind":"integer","minimum":0,"maximum":6,"minItems":null,"maxItemBytes":null},"values":{"kind":"array","minimum":null,"maximum":null,"minItems":1,"maxItemBytes":63},"nullable":{"kind":"boolean","minimum":null,"maximum":null,"minItems":null,"maxItemBytes":null}};
 
 /** The message template of each error code in $meta.errors. */
-const ERRORS: Readonly<Record<string, string>> = {"required":"Required.","unknown_field":"Not a field of this model.","not_object":"Must be an object.","not_list":"Must be a list.","too_long":"At most {max} characters.","not_allowed":"Must be one of: {values}.","too_many_digits":"Too many digits for precision {precision}, scale {scale}.","duplicate":"Listed twice.","bad_name":"Names are lowercase letters, digits and underscores, starting with a letter.","type_name":"A model can't take a type's name.","reserved":"This name is reserved.","not_value":"Only a value model can be embedded; link to an entity instead.","not_entity":"A link must point at an entity.","conflicting_setting":"Can't be used with \"{setting}\".","misplaced":"Not allowed here.","unresolved":"No type or model by this name.","alias":"This is an alias; write \"{canonical}\".","unknown_setting":"This type takes no such setting.","bad_setting":"Out of range or the wrong kind of value.","missing_setting":"Needs \"{setting}\".","cycle":"This reference leads back to itself.","too_deep":"Models nest more than {max} levels deep."};
+const ERRORS: Readonly<Record<string, string>> = {"required":"Required.","unknown_field":"Not a field of this model.","not_object":"Must be an object.","not_list":"Must be a list.","too_long":"At most {max} characters.","not_allowed":"Must be one of: {values}.","too_many_digits":"Too many digits for precision {precision}, scale {scale}.","duplicate":"Listed twice.","not_id":"Must be an id.","bad_name":"Names are lowercase letters, digits and underscores, starting with a letter.","type_name":"A model can't take a type's name.","reserved":"This name is reserved.","not_value":"Only a value model can be embedded; link to an entity instead.","not_entity":"A link must point at an entity.","conflicting_setting":"Can't be used with \"{setting}\".","misplaced":"Not allowed here.","unresolved":"No type or model by this name.","alias":"This is an alias; write \"{canonical}\".","unknown_setting":"This type takes no such setting.","bad_setting":"Out of range or the wrong kind of value.","missing_setting":"Needs \"{setting}\".","cycle":"This reference leads back to itself.","too_deep":"Models nest more than {max} levels deep."};
 
 /** Nesting deeper than this, each model and each `items` one level, is refused at load. */
 const MAX_DEPTH = 64;

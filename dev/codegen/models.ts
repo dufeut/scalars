@@ -685,7 +685,7 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
         const t = f.type as Scalar<unknown>;
         const r = t["run"](v);
         if (r instanceof Failure) {
-            reportFailure(problems, seg === undefined ? up : { up, seg }, t, r);
+            reportFailure(problems, seg === undefined ? up : { up, seg }, t, r, f.kind === LINK_KEYWORD);
             return null;
         }
         if (f.limited) {
@@ -729,8 +729,12 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
     return out;
 }
 
-/** A scalar's failure: the reason is the code; a type-level too_long reads like the field's, with the type's limit as max. */
-function reportFailure(problems: Located[] | null, at: Loc | null, t: Scalar<unknown>, r: Failure): void {
+/**
+ * A scalar's failure: the reason is the code; a type-level too_long reads like the field's, with the type's limit as max.
+ * A link given something not a string (the record itself, say) is not_id.
+ */
+function reportFailure(problems: Located[] | null, at: Loc | null, t: Scalar<unknown>, r: Failure, link: boolean): void {
+    if (link && r.reason === Reason.WrongKind) return report(problems, at, "not_id", { type: t.name });
     const params = r.reason === Reason.TooLong ? { type: t.name, max: t["maxLen"] } : { type: t.name };
     report(problems, at, r.reason, params, t.error);
 }
@@ -752,7 +756,7 @@ function walkIds(t: Scalar<unknown>, v: unknown, at: Loc | null, problems: Locat
         }
         const r = t["run"](e);
         if (r instanceof Failure) {
-            reportFailure(problems, { up: at, seg: i }, t, r);
+            reportFailure(problems, { up: at, seg: i }, t, r, true);
             continue;
         }
         if (seen.has(r)) report(problems, { up: at, seg: i }, "duplicate", { type: t.name });

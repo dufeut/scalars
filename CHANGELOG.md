@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed (breaking)
+- **A link given something not a string reports `not_id`** ("Must be an id.", `params.type` `uuid_v7`), for a one-link and for each entry of a `many` link. It was `wrong_kind` with the `uuid_v7` error text ("It needs a 7 after the second dash…"), which read as a malformed id when the payload had embedded the record itself. A string that isn't a valid id still reports its reason (`pattern`, `too_short`, …).
+
 ## 0.9.0 — 2026-11-22
 
 ### Added

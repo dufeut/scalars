@@ -484,9 +484,11 @@ function run(model, payload, first) {
         else Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true });
     };
     /** Validates a scalar against its type, reporting the reason; the cleaned value, or undefined if refused. */
-    const scalar = (type, value, at) => {
+    const scalar = (type, value, at, link = false) => {
         const r = validate(type, value);
         if (r.ok) return r.value;
+        // A link given an object, a number or a list was sent the record (or something else) instead of its id.
+        if (link && r.reason === "wrong_kind") { report(at, "not_id", { type: type.name }); return undefined; }
         // The reason is the code; a type-level too_long reads like the field's, with the type's limit as max.
         const params = r.reason === "too_long" ? { type: type.name, max: modelOf(type).maxLen } : { type: type.name };
         report(at, r.reason, params, type.error);
@@ -526,14 +528,14 @@ function run(model, payload, first) {
             for (let i = 0; i < value.length && !(first && problems.length); i++) {
                 const here = { up: at, seg: i };
                 if (value[i] === null || value[i] === undefined) { report(here, "required"); continue; }
-                const id = scalar(idType, value[i], here);
+                const id = scalar(idType, value[i], here, true);
                 if (id === undefined) continue;
                 if (seen.has(id)) report(here, "duplicate", { type: ID_TYPE });
                 else seen.add(id);
                 list[i] = id;
             }
         } else if (field.kind === "link") {
-            const id = scalar(idType, value, at);
+            const id = scalar(idType, value, at, true);
             if (id !== undefined) put(out, key, id);
         } else {
             const type = types[field.type];
