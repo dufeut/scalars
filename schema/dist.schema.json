@@ -124,6 +124,8 @@
                         "note": { "type": "string" },
                         "domain": { "type": "string", "description": "The column type dist/postgres/scalars.sql creates for this type, scalars.<type>: the native type plus domain_check. Absent for enum, which needs a named Postgres enum." },
                         "domain_check": { "type": "string", "description": "The domain's CHECK expression, over VALUE. A text column calls scalars.is_<type>; a native column checks only what the native type misses." },
+                        "typmods": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Settings that go in the column type, in order: type(v1, v2, ...), using the ones the field has and stopping at the first it lacks. With any, the column is that type plus CHECK (domain_check) in place of the domain." },
+                        "checks": { "type": "object", "additionalProperties": { "type": "string", "pattern": "VALUE" }, "minProperties": 1, "description": "Per setting, a column CHECK over VALUE with {setting} replaced by its value; added when the field has that setting." },
                         "docs_link": { "type": "string" }
                     },
                     "required": ["type"],

@@ -177,6 +177,7 @@ test("a text type taking precision needs a digits pattern", () => {
     const withAmount = (amount) => {
         const s = patched({ amount: { base: "string", level: "core", ...amount } });
         s.core.$defs = { ...s.core.$defs, params: { precision: { type: "integer" }, scale: { type: "integer" } } };
+        s.targets.postgres.$defs = { ...s.targets.postgres.$defs, params: { precision: { typmod: true }, scale: { typmod: true } } };
         return s;
     };
     assert.throws(() => resolve(withAmount({ pattern: "^[0-9a-f]+$", params: ["precision"] })), /takes precision, so its pattern must be digits/);
@@ -213,4 +214,21 @@ test("unknown check fails the build", () => {
         () => resolve(patched({ slug: { base: "string", level: "core", check: "nope" } })),
         /unknown check "nope"/,
     );
+});
+
+test("every param reaches the Postgres column: typmods in postgres.yaml's order, checks by name", () => {
+    const mapping = { length: { check: "char_length(VALUE) <= {length}" }, precision: { typmod: true }, scale: { typmod: true } };
+    const withParams = (params, pgParams = mapping) => {
+        const s = patched({ amount: { base: "string", level: "core", pattern: "^-?[0-9]+(\\.[0-9]+)?$", params } });
+        s.core.$defs = { ...s.core.$defs, params: { length: {}, precision: {}, scale: {} } };
+        s.targets.postgres.$defs = { ...s.targets.postgres.$defs, params: pgParams };
+        return s;
+    };
+    const r = resolve(withParams(["scale", "precision", "length"]));
+    assert.deepEqual(r.amount.postgres.typmods, ["precision", "scale"]);
+    assert.deepEqual(r.amount.postgres.checks, { length: "char_length(VALUE) <= {length}" });
+    assert.equal(r.uuid.postgres.typmods, undefined);
+    assert.throws(() => resolve(withParams(["length"], { precision: { typmod: true } })), /Type "amount" takes param "length", which targets\/postgres.yaml doesn't map/);
+    assert.throws(() => resolve(withParams([], { ghost: { typmod: true } })), /maps unknown param "ghost"/);
+    assert.throws(() => resolve(withParams([], { length: { check: "char_length(VALUE) <= 3" } })), /the check for "length" must use \{length\}/);
 });

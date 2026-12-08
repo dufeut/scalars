@@ -30,6 +30,18 @@ $defs:
       type: string
       sql: CREATE TYPE order_status AS ENUM ('draft', 'sent')
       description: Name of the generated enum type, unique per schema.
+  # How each core setting reaches a column, in the order Postgres takes type modifiers. A typmod goes in the column type,
+  # type(v1, v2, ...), because Postgres rounds there instead of refusing. A check is a column CHECK over VALUE with
+  # {setting} replaced by its value; length is one because varchar(n) cuts trailing spaces instead of refusing them.
+  params:
+    length:
+      check: char_length(VALUE) <= {length}
+    precision:
+      typmod: true
+    scale:
+      typmod: true
+    fractional_seconds:
+      typmod: true
   postgres_docs:
     bigint: https://www.postgresql.org/docs/current/datatype-numeric.html
     boolean: https://www.postgresql.org/docs/current/datatype-boolean.html

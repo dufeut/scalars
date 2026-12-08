@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`postgres.typmods` and `postgres.checks` say how a field's settings reach its column,** so a generator reads the column from `dist/scalars.json` and never from prose. `typmods` lists the settings that go in the column type, in Postgres's order (`numeric(precision, scale)`; `fractional_seconds` on the time types); with any, the column is the native type plus `domain_check` as a column CHECK, since Postgres domains take no type modifiers. `checks` maps a setting to a column CHECK over `VALUE` (`string`'s `length`: `char_length(VALUE) <= {length}`). The README states the rule once. Each setting's mapping is defined once, in `src/targets/postgres.yaml`'s `$defs.params`, and the build refuses a type setting that has none.
+
+### Changed (breaking)
+- **A `string` with `length` is no longer `varchar(n)` in Postgres** but `scalars.string CHECK (char_length(col) <= n)`. `varchar(n)` cuts a value that is too long only by trailing spaces instead of refusing it, so `"abc  "` with `length: 3` was `too_long` in `validate` but stored as `"abc"`.
+
 ## 0.10.0 — 2026-12-06
 
 ### Added

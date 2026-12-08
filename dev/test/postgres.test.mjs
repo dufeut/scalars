@@ -9,6 +9,7 @@ import { readEngine } from "../codegen/common.mjs";
 import { CHECKS, validate } from "../lib/reference.mjs";
 import { modelOf } from "../codegen/model.mjs";
 import { pgInput, pgReason } from "../langs/pg.mjs";
+import { loadModels, validateModel } from "../lib/models.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { scalars } = build(root);
@@ -211,4 +212,82 @@ test("dist: postgres.domain on every type but enum, no postgres.check", () => {
         assert.equal(t.postgres.check, undefined, `${t.name} still has postgres.check`);
         assert.equal(t.postgres.domain, t.name === "enum" ? undefined : `scalars.${t.name}`, t.name);
     }
+});
+
+/** The README's column rule, over dist data only: the column a generator writes for one field with settings. */
+function pgColumn(t, settings, col) {
+    const pg = t.postgres;
+    const over = (expr) => expr.replace(/\bVALUE\b/g, `"${col}"`);
+    const mods = [];
+    for (const p of pg.typmods ?? []) {
+        if (settings[p] === undefined) break;
+        mods.push(settings[p]);
+    }
+    const parts = [mods.length ? `${pg.type}(${mods.join(", ")})` : pg.domain];
+    if (mods.length && pg.domain_check) parts.push(`CHECK (${over(pg.domain_check)})`);
+    for (const [p, check] of Object.entries(pg.checks ?? {})) {
+        if (settings[p] !== undefined) parts.push(`CHECK (${over(check).replaceAll(`{${p}}`, String(settings[p]))})`);
+    }
+    return parts.join(" ");
+}
+
+test("dist: every setting a type takes reaches its column", () => {
+    for (const t of types) {
+        const mapped = [...(t.postgres.typmods ?? []), ...Object.keys(t.postgres.checks ?? {})];
+        const expected = (t.params ?? []).filter((p) => !(p === "values" && t.postgres.type === "enum"));
+        assert.deepEqual([...mapped].sort(), [...expected].sort(), t.name);
+    }
+    assert.deepEqual(scalars.types.decimal.postgres.typmods, ["precision", "scale"], "Postgres's typmod order");
+    assert.equal(pgColumn(scalars.types.decimal, { precision: 12, scale: 2 }, "total"), `numeric(12, 2) CHECK ("total" NOT IN ('NaN', 'Infinity', '-Infinity'))`);
+    assert.equal(pgColumn(scalars.types.decimal, {}, "total"), "scalars.decimal");
+    assert.equal(pgColumn(scalars.types.string, { length: 3 }, "name"), `scalars.string CHECK (char_length("name") <= 3)`);
+});
+
+// Per type with settings: sample settings, and inputs beyond the examples. `stored` pins what Postgres keeps when it
+// rounds instead of refusing; `lenient` pins input the field refuses but the column rounds into range before its CHECK
+// runs (Postgres's own parser, like its uuid braces).
+const SETTING_SAMPLES = {
+    string: [{ settings: { length: 3 }, inputs: ["abc", "é😀a", "abcd", "abc  ", "ab "] }],
+    decimal: [
+        { settings: { precision: 4, scale: 1 }, inputs: ["123.4", "-999.9", "999.96", "12345", "0.05", "NaN"], stored: { "1.25": "1.3" } },
+        { settings: { precision: 3 }, inputs: ["999", "1000", "-0.5"], stored: { "12.5": "13" } },
+    ],
+    decimal128: [{ settings: { precision: 5, scale: -2 }, inputs: ["9999949", "9999950", "-50"], stored: { "1234567": "1234600" } }],
+    uint64: [{ settings: { precision: 20 }, inputs: ["18446744073709551615", "18446744073709551616", "-1"], lenient: { "1.5": "2" } }],
+    date_time: [{ settings: { fractional_seconds: 0 }, inputs: ["infinity"], stored: { "2026-08-16T14:30:00.6Z": "2026-08-16 14:30:01+00" } }],
+    date_time_local: [{ settings: { fractional_seconds: 3 }, inputs: ["infinity"], stored: { "2026-08-16T14:30:00.12345": "2026-08-16 14:30:00.123" } }],
+    time: [{ settings: { fractional_seconds: 0 }, inputs: [] }],
+    time_local: [{ settings: { fractional_seconds: 1 }, inputs: [], stored: { "14:30:00.25": "14:30:00.3" } }],
+    duration: [{ settings: { fractional_seconds: 0 }, inputs: [], stored: { "PT1.5S": "00:00:02" } }],
+};
+
+test("a column built by the rule accepts what the field accepts and refuses what it refuses", async () => {
+    const withSettings = types.filter((t) => t.postgres.typmods || t.postgres.checks);
+    assert.deepEqual(Object.keys(SETTING_SAMPLES).sort(), withSettings.map((t) => t.name).sort());
+    const pg = new PGlite();
+    await pg.exec("SET TimeZone = 'UTC'; SET IntervalStyle = 'postgres'");
+    await pg.exec(sql);
+    for (const t of withSettings) {
+        for (const [i, { settings, inputs, stored = {}, lenient = {} }] of SETTING_SAMPLES[t.name].entries()) {
+            const { models } = loadModels({ app: { m: { $value: true, f: { type: t.name, ...settings } } } }, scalars);
+            const model = models.get("app:m");
+            const table = `${t.name}_${i}`;
+            await pg.exec(`CREATE TABLE ${table} (f ${pgColumn(t, settings, "f")})`);
+            const all = [...new Set([...t.examples.valid, ...t.examples.invalid, ...inputs, ...Object.keys(stored)])];
+            for (const v of all) {
+                const r = validateModel(model, { f: v });
+                const label = `${t.name} ${JSON.stringify(settings)} ${JSON.stringify(v)}`;
+                if (!r.ok && !inputs.includes(v)) continue; // the type's own invalid examples: the domain tests cover them
+                const arg = r.ok ? r.value.f : v;
+                const ok = await pg.query(`INSERT INTO ${table} VALUES ($1) RETURNING f::text AS f`, [arg]).then((q) => q.rows[0].f, () => null);
+                assert.equal(ok !== null, r.ok, `${label}: reference ${r.ok ? "accepts" : "refuses"}, column ${ok !== null ? "accepts" : "refuses"}`);
+                if (v in stored) assert.equal(ok, stored[v], `${label} is stored rounded`);
+            }
+            for (const [v, kept] of Object.entries(lenient)) {
+                assert.equal(validateModel(model, { f: v }).ok, false, `${t.name} ${v}`);
+                assert.equal((await pg.query(`INSERT INTO ${table} VALUES ($1) RETURNING f::text AS f`, [v])).rows[0].f, kept);
+            }
+        }
+    }
+    await pg.close();
 });

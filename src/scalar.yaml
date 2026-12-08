@@ -55,7 +55,8 @@ $defs:
       minimum: 1
       maximum: 10485760
       level: core
-      description: 'Most characters a value may have; omitted means unlimited. HTML: maxlength. Postgres: varchar(n).'
+      description: 'Most characters a value may have; omitted means unlimited. HTML: maxlength. Postgres: CHECK
+        (char_length(column) <= n), not varchar(n), which cuts trailing spaces instead of refusing.'
     precision:
       type: integer
       minimum: 1

@@ -403,7 +403,7 @@ One type in `dist/scalars.json` (shortened):
 ```
 
 - `html` is the form field: put `attrs` on an `<input>` (or the named `element`).
-- `postgres` is the column: declare it as `domain`, which [`dist/postgres/scalars.sql`](dist/postgres/scalars.sql) creates as the native `type` plus `domain_check`.
+- `postgres` is the column: declare it as `domain`, which [`dist/postgres/scalars.sql`](dist/postgres/scalars.sql) creates as the native `type` plus `domain_check`. On a type with settings, `typmods` and `checks` say where each one goes (see [Good to know](#good-to-know)).
 - `schema` is the rule as plain JSON Schema. Its `pattern` reads the same in Go, Python, Rust, JS and Postgres (in Python, use `re.fullmatch`).
 - `normalize` lists cleanup steps to run on what a person typed _before_ checking it. Each step is defined in `$meta.normalize_steps`.
 - `primitive` is one of 16 basic types. It's all a language needs to choose a native type (`int64` → `int64` / `i64` / `int` / `bigint`).
@@ -438,7 +438,11 @@ One type in `dist/scalars.json` (shortened):
 - **Postgres takes clean values.** Run `normalize` (or `validate`) in the app first: `scalars.iban_reason(' de89 3704 0044 0532 0130 00')` is `pattern`. The cleanup steps stay out of the database because Postgres's `lower()` and `upper()` depend on how the server was set up.
 - **Postgres's native types use its own parser.** `scalars.uuid`, `scalars.date`, `scalars.ipv4`, the integers and the other non-text column types are the native type plus only what it misses (a narrower range, the IP family, no `NaN` or `infinity`, the UUID version for `uuid_v7`). So a `scalars.uuid` column accepts `{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}` and stores it in Postgres's form; `scalars.is_uuid(text)` checks the exact text when you need it. Number functions take JSON number text; text a double can't hold, like `1e400` or `1e-400`, is `out_of_range` (a `float8` column refuses it too), where Python and TypeScript read those as infinity and 0.
 - **Postgres functions return NULL for NULL,** as Postgres functions do: `scalars.iban_reason(NULL)` is NULL, so `WHERE scalars.iban_reason(account) IS NOT NULL` lists the bad rows and leaves out the NULL ones.
-- **Postgres domains take no settings.** For a `string` with a length or a `decimal` with a precision, write `varchar(200)` or `numeric(12, 2)`. `enum` has no domain: create a Postgres enum with your values.
+- **A field with settings needs more than the domain, because Postgres domains take no type modifiers.** `dist/scalars.json` says what to write; nothing is left to prose:
+  - A setting in `postgres.typmods` goes in the column type, in list order, stopping at the first the field lacks. These are the settings Postgres rounds instead of refusing (`precision`, `scale`, `fractional_seconds`). With any of them, the column is the native type plus the domain's rule as a column CHECK: `{ "type": "decimal", "precision": 12, "scale": 2 }` is `numeric(12, 2) CHECK ("total" NOT IN ('NaN', 'Infinity', '-Infinity'))`, the CHECK being `domain_check` with `VALUE` replaced by the column. Postgres rounds before the CHECK runs, so such a column takes a little more than the domain does (a `uint64` with `precision` stores `1.5` as `2`): run `validate` first.
+  - A setting in `postgres.checks` is a column CHECK on top of the column, `{setting}` replaced by its value: `{ "type": "string", "length": 200 }` is `scalars.string CHECK (char_length("name") <= 200)`. It isn't `varchar(200)` because varchar cuts a value that is too long only by trailing spaces instead of refusing it.
+  - With neither, the column is `domain`. `nullable: false` (the default) adds `NOT NULL`.
+  - `enum` has no domain: `CREATE TYPE <name> AS ENUM (<values>)` and use that type.
 - **Upgrade Postgres by running `scalars.sql` again.** It replaces every function and each domain's CHECK, and keeps the domains themselves. New values meet the new rules; rows already stored are not rechecked.
 - **Go and Rust only `normalize` text types**, and in Rust `object`, `array` and `any` are metadata only. Rust's `Meta` has no examples, and Go's leaves out the four that are or hold a JSON object, so nothing runs at start-up. Every example is in `dist/scalars.json`.
 

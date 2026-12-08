@@ -9,7 +9,29 @@
             "type": "string"
         },
         "$defs": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+                "params": {
+                    "description": "How each core setting reaches a column, in the order Postgres takes type modifiers. typmod: in the column type, type(v1, v2, ...). check: a column CHECK over VALUE, with {setting} replaced by its value.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": { "typmod": { "const": true } },
+                                "required": ["typmod"],
+                                "additionalProperties": false
+                            },
+                            {
+                                "type": "object",
+                                "properties": { "check": { "type": "string", "pattern": "VALUE" } },
+                                "required": ["check"],
+                                "additionalProperties": false
+                            }
+                        ]
+                    }
+                }
+            }
         }
     },
     "additionalProperties": {

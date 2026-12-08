@@ -65,6 +65,12 @@ export function resolve({ core, targets }) {
     const docs = core.$defs?.docs ?? {};
     const params = core.$defs?.params ?? {};
     const pgAttrs = targets.postgres?.$defs?.attr ?? {};
+    const pgParams = targets.postgres?.$defs?.params ?? {};
+    for (const p of Object.keys(pgParams)) {
+        if (!params[p]) throw new Error(`targets/postgres.yaml maps unknown param "${p}"`);
+        const check = pgParams[p].check;
+        if (check !== undefined && !check.includes(`{${p}}`)) throw new Error(`targets/postgres.yaml: the check for "${p}" must use {${p}}`);
+    }
 
     for (const [tname, file] of Object.entries(targets)) {
         for (const [k] of entries(file)) {
@@ -141,9 +147,22 @@ export function resolve({ core, targets }) {
             if (!pgAttrs[a]) throw new Error(`Type "${name}" postgres attr names unknown attr "${a}"`);
         }
 
+        // Every setting must reach the column: enum's values make the named enum, the rest are mapped in postgres.yaml.
+        for (const p of t.params ?? []) {
+            if (!pgParams[p] && !(p === "values" && r.targets.postgres?.type === "enum")) {
+                throw new Error(`Type "${name}" takes param "${p}", which targets/postgres.yaml doesn't map to a column`);
+            }
+        }
+
         for (const k of SOURCE_ONLY) delete t[k];
         // Copy: applyGenerated adds keys, and the cached blocks are what children inherit.
         for (const tn of TARGETS) t[tn] = structuredClone(r.targets[tn]);
+        // In postgres.yaml's order, which is the order Postgres takes type modifiers in.
+        const mapped = Object.keys(pgParams).filter((p) => t.params?.includes(p));
+        const typmods = mapped.filter((p) => pgParams[p].typmod);
+        const checks = mapped.filter((p) => pgParams[p].check);
+        if (typmods.length) t.postgres.typmods = typmods;
+        if (checks.length) t.postgres.checks = Object.fromEntries(checks.map((p) => [p, pgParams[p].check]));
         out[name] = applyGenerated(t);
     }
     return out;
