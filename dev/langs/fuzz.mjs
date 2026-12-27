@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ID_FIELD, LINK_KEYWORD, VALUE_KEY, loadModels, patchModel, validateModel } from "../lib/models.mjs";
+import { ID_FIELD, LINK_KEYWORD, VALUE_KEY, fieldsOf, loadModels, patchModel, validateModel } from "../lib/models.mjs";
 import { CASES, DIST, runAll } from "./runners.mjs";
 
 const seed = Number(process.argv[2] ?? Date.now() % 2 ** 32) >>> 0;
@@ -229,7 +229,7 @@ for (let i = 0; i < count; i++) {
     const name = `fuzz_${seed}_${i}`;
     const loaded = loadModels(data, scalars);
     cases.models.load.push(loaded.ok
-        ? { name, data, ok: true, all: [...loaded.models.all] }
+        ? { name, data, ok: true, all: [...loaded.models.all], fields: Object.fromEntries(loaded.models.all.map((m) => [m, fieldsOf(loaded.models.get(m))])) }
         : { name, data, ok: false, problems: json(loaded.problems) });
     loadCount++;
     if (!loaded.ok) continue;

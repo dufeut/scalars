@@ -443,6 +443,29 @@ export function fitsNumeric(t, p, s) {
     return width + (carry && nines ? 1 : 0) <= p;
 }
 
+/** A resolved field as `fields()` shows it: the same seven keys in every language, holding copies. */
+function publicField(f) {
+    const settings = { ...f.settings };
+    if (settings.values) settings.values = [...settings.values];
+    return {
+        type_name: f.kind === "type" ? f.type : f.kind === "model" ? f.model : f.kind,
+        nullable: f.nullable,
+        settings,
+        items: f.items ? publicField(f.items) : null,
+        to: f.to ?? null,
+        many: f.many ?? false,
+        one: f.one ?? false,
+    };
+}
+
+/**
+ * What a model from loadModels holds: field name → resolved field, in name order (Go's and Rust's parsed JSON don't
+ * keep the file's). An entity's implicit id is one of them. An embedded model is named, not expanded.
+ */
+export function fieldsOf(model) {
+    return Object.fromEntries([...model.fields].sort(([a], [b]) => compareText(a, b)).map(([name, f]) => [name, publicField(f)]));
+}
+
 /**
  * Validates a parsed JSON payload against a model from loadModels. Returns { ok: true, value } with the cleaned
  * payload (declared keys only, normalized values, a missing nullable key as null), or { ok: false, problems },

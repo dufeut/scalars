@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../build.mjs";
-import { ID_FIELD, ID_TYPE, NAME, REF, fitsNumeric, isValidModel, loadModels, patchModel, problem, sortProblems, validateModel } from "../lib/models.mjs";
+import { ID_FIELD, ID_TYPE, NAME, REF, compareText, fieldsOf, fitsNumeric, isValidModel, loadModels, patchModel, problem, sortProblems, validateModel } from "../lib/models.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { scalars } = build(root);
@@ -26,6 +26,39 @@ test("load cases", async (t) => {
 test("load case names are unique", () => {
     const names = cases.models.load.map((c) => c.name);
     assert.deepEqual(names, [...new Set(names)]);
+});
+
+test("fields of the load cases", async (t) => {
+    const withFields = cases.models.load.filter((c) => c.fields);
+    assert.ok(withFields.length >= 1);
+    for (const c of withFields) {
+        await t.test(c.name, () => {
+            const { models } = loadModels(c.data, scalars);
+            assert.deepEqual(Object.keys(c.fields).sort(compareText), c.all);
+            for (const name of c.all) {
+                const got = fieldsOf(models.get(name));
+                assert.deepEqual(got, c.fields[name]);
+                assert.deepEqual(Object.keys(got), Object.keys(got).sort(compareText));
+            }
+        });
+    }
+});
+
+test("fields are fresh data, however deep", () => {
+    const { models } = loadModels(caseNamed("fields_every_shape").data, scalars);
+    const order = models.get("app:order");
+    fieldsOf(order).status.settings.values.push("void");
+    assert.deepEqual(fieldsOf(order).status.settings.values, ["draft", "paid"]);
+    const deep = loadModels(caseNamed("items_depth_64_ok").data, scalars).models;
+    let levels = 0;
+    for (const name of deep.all) {
+        for (const field of Object.values(fieldsOf(deep.get(name)))) {
+            let n = 0;
+            for (let f = field; f; f = f.items) n++;
+            levels = Math.max(levels, n);
+        }
+    }
+    assert.ok(levels >= 60, `only ${levels} levels came back`);
 });
 
 test("get takes the exact full name only", () => {
