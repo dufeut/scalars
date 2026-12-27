@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-27
 
 ### Added
 - **`fields()` says what a model holds** (`Fields()` in Go), in all four languages: each field's type, `nullable`, settings, `items` and link target, with references resolved and copied settings merged. Until now a model could only check payloads, so a tool that reads a models file had to resolve references itself and could drift from these rules. Fields come in name order; an entity's `id` is included; the result is a copy.
