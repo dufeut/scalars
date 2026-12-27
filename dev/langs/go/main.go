@@ -72,6 +72,7 @@ type Cases struct {
 			Data     any      `json:"data"`
 			Ok       bool     `json:"ok"`
 			All      []string `json:"all"`
+			Fields   any      `json:"fields"`
 			Problems any      `json:"problems"`
 		} `json:"load"`
 		Validate []struct {
@@ -224,6 +225,26 @@ func scalarExamples(list []any) []any {
 		if !hasObject(v) {
 			out = append(out, v)
 		}
+	}
+	return out
+}
+
+// fieldJSON is a Field as the cases write it.
+func fieldJSON(f scalars.Field) map[string]any {
+	out := map[string]any{"type_name": f.TypeName, "nullable": f.Nullable, "settings": f.Settings, "items": nil, "to": nil, "many": f.Many, "one": f.One}
+	if f.Items != nil {
+		out["items"] = fieldJSON(*f.Items)
+	}
+	if f.To != "" {
+		out["to"] = f.To
+	}
+	return out
+}
+
+func fieldsJSON(fields map[string]scalars.Field) map[string]any {
+	out := map[string]any{}
+	for name, f := range fields {
+		out[name] = fieldJSON(f)
 	}
 	return out
 }
@@ -648,6 +669,22 @@ func checkModels(cases *Cases) (float64, string) {
 			fail("%s: loaded, want problems %s", what, canon(c.Problems))
 		} else if canon(set.All()) != canon(c.All) {
 			fail("%s: All %s, want %s", what, canon(set.All()), canon(c.All))
+		} else if wanted, ok := c.Fields.(map[string]any); ok {
+			for name, want := range wanted {
+				m, _ := set.Get(name)
+				if got := fieldsJSON(m.Fields()); canon(got) != canon(want) {
+					fail("%s: Fields of %s %s, want %s", what, name, canon(got), canon(want))
+				}
+				for _, f := range m.Fields() {
+					if list, ok := f.Settings["values"].([]string); ok {
+						list[0] = "changed"
+					}
+					clear(f.Settings)
+				}
+				if got := fieldsJSON(m.Fields()); canon(got) != canon(want) {
+					fail("%s: Fields of %s shares its settings with the model", what, name)
+				}
+			}
 		} else if all := set.All(); len(all) > 0 {
 			all[0] = ""
 			if set.All()[0] == "" {

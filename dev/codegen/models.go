@@ -327,6 +327,42 @@ func (f *field) unpack() {
 	f.limited = f.length > 0 || f.values != nil || f.precision > 0
 }
 
+// Field is one resolved field of a Model, from Fields. TypeName is a type's name, `array`, `link`, or an embedded
+// model's full name. Settings holds those that apply, copied ones included, each an int64 or a []string; it is
+// never nil. Items is an array's entry, nil otherwise. To is a link's target (a full name), "" otherwise.
+type Field struct {
+	TypeName  string
+	Nullable  bool
+	Settings  map[string]any
+	Items     *Field
+	To        string
+	Many, One bool
+}
+
+// public is f as Fields shows it, holding copies.
+func (f *field) public() Field {
+	out := Field{Nullable: f.nullable, Settings: make(map[string]any, len(f.settings)), To: f.to, Many: f.many, One: f.one}
+	switch f.kind {
+	case kindType:
+		out.TypeName = f.typ.meta.Name
+	case kindModel:
+		out.TypeName = f.model
+	case kindArray:
+		out.TypeName = "array"
+		items := f.items.public()
+		out.Items = &items
+	case kindLink:
+		out.TypeName = linkKeyword
+	}
+	for k, v := range f.settings {
+		if list, ok := v.([]string); ok {
+			v = slices.Clone(list)
+		}
+		out.Settings[k] = v
+	}
+	return out
+}
+
 // marks is a node's Tarjan state; index 0 is unvisited.
 type marks struct {
 	index, low              int
@@ -974,6 +1010,16 @@ type Model struct {
 
 // Name is the model's full "domain:model" name.
 func (m *Model) Name() string { return m.name }
+
+// Fields gives every field by name, resolved. An entity's implicit id is one of them; an embedded model is named,
+// not expanded. The map and all it holds are copies: changing them changes nothing in the model.
+func (m *Model) Fields() map[string]Field {
+	out := make(map[string]Field, len(m.entries))
+	for _, e := range m.entries {
+		out[e.name] = e.field.public()
+	}
+	return out
+}
 
 // ModelSet is a loaded models file: Get("domain:model") and All, every full name, sorted. Only Models builds one.
 type ModelSet struct {

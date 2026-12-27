@@ -7,7 +7,7 @@ import { ID_FIELD, ID_TYPE, LINK_KEYWORD, MAX_DEPTH, VALUE_KEY } from "../lib/mo
 /** Names the engine exports, so no type may take them (nor the Reason constants: see emitGo). */
 export const RESERVED_GO = [
     "Meta", "ScalarError", "Reason", "TextScalar", "IntScalar", "NumberScalar", "BoolScalar", "ShapeScalar", "Get", "All", "Lookup",
-    "Models", "ModelSet", "Model", "ModelError", "ModelsError", "Problem",
+    "Models", "ModelSet", "Model", "ModelError", "ModelsError", "Problem", "Field",
 ];
 
 const TEXT_VERSION = lockedVersion("go/go.mod", "golang.org/x/text"); // the version the runner tests with
