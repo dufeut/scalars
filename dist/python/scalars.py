@@ -382,6 +382,20 @@ class Problem(_NamedTuple):
     message: str
 
 
+class Field(_NamedTuple):
+    """One resolved field of a model, from `Model.fields()`. `type_name` is a type's name, `array`, `link`, or an
+    embedded model's full name. `settings` holds those that apply, copied ones included. `items` is an array's entry,
+    and `to` a link's target (a full name)."""
+
+    type_name: str
+    nullable: bool
+    settings: dict[str, _Any]
+    items: Field | None
+    to: str | None
+    many: bool
+    one: bool
+
+
 def _joined(problems: tuple[Problem, ...]) -> str:
     return "; ".join(f"{p.pointer}: {p.message}" for p in problems)
 
@@ -514,6 +528,13 @@ class _Field:
         self.scale = s.get("scale", 0)
         # Whether validate has any setting to check after the type's own: a plain field skips those reads.
         self.limited = self.length is not None or self.values is not None or self.precision is not None
+
+
+def _public_field(f: _Field) -> Field:
+    """`f` as `Model.fields()` shows it, holding copies."""
+    settings = {k: _b.list(v) if _b.isinstance(v, _b.list) else v for k, v in (f.settings or {}).items()}
+    name = f.type.name if f.kind == "type" and f.type is not None else f.model if f.kind == "model" else f.kind
+    return Field(name, f.nullable, settings, None if f.items is None else _public_field(f.items), f.to, f.many, f.one)
 
 
 class _Def:
@@ -995,6 +1016,11 @@ class Model:
 
     def __repr__(self) -> str:
         return f"<Model {self.name}>"
+
+    def fields(self) -> dict[str, Field]:
+        """Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model
+        is named, not expanded. The result is a copy: changing it changes nothing in the model."""
+        return {name: _public_field(self._fields[name]) for name in _b.sorted(self._fields)}
 
     def validate(self, payload: _Obj) -> dict[str, _Any]:
         """The cleaned payload (declared keys only, normalized values, a missing nullable key as None), or raises

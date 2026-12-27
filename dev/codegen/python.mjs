@@ -19,7 +19,7 @@ const KEYWORDS_PY = [
  */
 export const RESERVED_PY = [
     "Scalar", "ScalarError", "Name", "get", "all", "Final", "Generic", "Literal", "TypeVar", "T",
-    "models", "Models", "Model", "ModelError", "ModelsError", "Problem",
+    "models", "Models", "Model", "ModelError", "ModelsError", "Problem", "Field",
     "str", "int", "float", "bool", "dict", "list", "tuple",
     ...KEYWORDS_PY,
 ];

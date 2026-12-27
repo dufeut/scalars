@@ -165,6 +165,11 @@ def want(problems):
     return json.dumps(problems, sort_keys=True)
 
 
+def field_json(f):
+    """A Field as the cases write it."""
+    return {**f._asdict(), "items": None if f.items is None else field_json(f.items)}
+
+
 load_cases = {c["name"]: c for c in cases["models"]["load"]}
 for c in cases["models"]["load"]:
     try:
@@ -183,6 +188,11 @@ for c in cases["models"]["load"]:
         fails.append(f"models.load {c['name']}: loaded, want problems {want(c['problems'])}")
     elif loaded.all != tuple(c["all"]):
         fails.append(f"models.load {c['name']}: all {loaded.all}, want {c['all']}")
+    for name, wanted in c.get("fields", {}).items() if c["ok"] else ():
+        got = {k: field_json(f) for k, f in loaded.get(name).fields().items()}
+        # Compared as JSON text: a setting written 12.0 must come back as the integer 12.
+        if list(got) != sorted(got) or json.dumps(got, sort_keys=True) != json.dumps(wanted, sort_keys=True):
+            fails.append(f"models.load {c['name']}: fields of {name} are {got}, want {wanted}")
 
 
 def model_of(c):
@@ -231,6 +241,10 @@ owned["app"]["a"]["s"]["values"][0] = "w"
 owned["app"]["a"]["s"]["values"].append("z")
 if not owned_model.is_valid({"s": "x"}) or owned_model.is_valid({"s": "z"}):
     fails.append("loaded settings alias the caller's values")
+owned_model.fields()["s"].settings["values"].append("z")
+owned_model.fields()["s"].settings.clear()
+if owned_model.fields()["s"].settings != {"values": ["x", "y"]} or owned_model.is_valid({"s": "z"}):
+    fails.append("fields() shares its settings with the model")
 # Only models() builds a Model or Models: a hand-built one would skip load's checks.
 for build in (lambda: scalars.Models(object(), {}), lambda: scalars.Model(object(), "app:a", {})):
     try:
