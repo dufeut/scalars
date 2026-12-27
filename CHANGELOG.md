@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **`fields()` says what a model holds** (`Fields()` in Go), in all four languages: each field's type, `nullable`, settings, `items` and link target, with references resolved and copied settings merged. Until now a model could only check payloads, so a tool that reads a models file had to resolve references itself and could drift from these rules. Fields come in name order; an entity's `id` is included; the result is a copy.
 - **`postgres.typmods` and `postgres.checks` say how a field's settings reach its column,** so a generator reads the column from `dist/scalars.json` and never from prose. `typmods` lists the settings that go in the column type, in Postgres's order (`numeric(precision, scale)`; `fractional_seconds` on the time types); with any, the column is the native type plus `domain_check` as a column CHECK, since Postgres domains take no type modifiers. `checks` maps a setting to a column CHECK over `VALUE` (`string`'s `length`: `char_length(VALUE) <= {length}`). The README states the rule once. Each setting's mapping is defined once, in `src/targets/postgres.yaml`'s `$defs.params`, and the build refuses a type setting that has none.
 
 ### Changed (breaking)

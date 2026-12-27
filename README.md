@@ -211,6 +211,7 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 | Load a file            | `scalars.models(data)` | `scalars.models(data)` | `scalars.Models(data)` | `scalars::models(&data)` |
 | Find a model           | `models.get(name)`     | `models.get(name)`     | `models.Get(name)`     | `models.get(name)`       |
 | Every model name       | `models.all`           | `models.all`           | `models.All()`         | `models.all()`           |
+| What fields it has     | `m.fields()`           | `m.fields()`           | `m.Fields()`           | `m.fields()`             |
 | Clean up, then check   | `m.validate(p)`        | `m.validate(p)`        | `m.Validate(p)`        | `m.validate(&p)`         |
 | Just check             | `m.is_valid(p)`        | `m.isValid(p)`         | `m.IsValid(p)`         | `m.is_valid(&p)`         |
 | Check an update        | `m.patch(p)`           | `m.patch(p)`           | `m.Patch(p)`           | `m.patch(&p)`            |
@@ -226,6 +227,29 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 - On success you get the cleaned payload: normalized values, only the declared keys, missing nullable keys as `null`. An entity's `id` is one of them: it comes back as `null` when missing, first where the language keeps key order (Python, TypeScript). A missing key and `null` are the same. A key the model doesn't declare is an error.
 - `patch` checks a partial update, as for an HTTP `PATCH` ([RFC 7396 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396), top level): only the keys sent are checked, and only they come back. A missing key is left alone, `null` clears the field (refused as `required` unless the field is `nullable`), and an unknown key is still an error. A key sent is checked whole: an embedded value (an address) or a list is replaced, never merged, since a value has no identity to edit in place. Merging the result into the stored record is the app's job, and so is checking the merged record with `validate` when a rule spans fields.
 - Every bad field is reported, sorted by location. Limits: models nest at most 64 levels (models and `items` combined), and `get` takes the full `domain:model` name only.
+
+### What a model holds
+
+`fields()` gives a loaded model's fields by name, so a tool can read a models file without resolving references itself:
+
+```python
+total = models.get("billing:invoice").fields()["total"]
+total.type_name, total.settings  # "decimal", {"precision": 12, "scale": 2}
+```
+
+| Key                                     | Holds                                                                                                                 |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `type_name` (TS `typeName`, Go `TypeName`) | A type's canonical name, `array`, `link`, or an embedded model's full name (`billing:address`).                    |
+| `nullable`                              | Whether the field may be missing or `null`.                                                                           |
+| `settings`                              | The settings that apply, those copied from another field included: `length`, `precision`, `scale`, `fractional_seconds`, `values`. Empty when there are none. |
+| `items`                                 | An `array`'s entry, a field like this one; otherwise `null`.                                                          |
+| `to`, `many`, `one`                     | A `link`'s target, by full name, and its kind; otherwise `null` (`""` in Go), `false`, `false`.                       |
+
+- The names keep each language's style, as `is_valid` / `isValid` / `IsValid` do (Go exports them all: `Settings`, `To`).
+- Fields come in name order, not the file's: Go's and Rust's parsed JSON don't keep it. (Go returns a map, which has none.)
+- An entity's implicit `id` is there, so a model without `id` is a value.
+- An embedded model is named, not expanded: `get` it for its own fields.
+- The result is a copy. Changing it changes nothing in the model.
 
 ### Entities, values and links
 
