@@ -211,6 +211,13 @@ fn check_models(cases: &Value, fails: &mut Vec<String>) -> (f64, String) {
                 if json!(set.all()) != c["all"] {
                     fails.push(format!("{what}: all {:?}, want {}", set.all(), c["all"]));
                 }
+                for (model, want) in c["fields"].as_object().into_iter().flatten() {
+                    let fields = set.get(model).unwrap().fields();
+                    let got: Map<String, Value> = fields.iter().map(|(k, f)| (k.clone(), Value::from(f))).collect();
+                    if Value::Object(got.clone()) != *want {
+                        fails.push(format!("{what}: fields of {model} are {got:?}, want {want}"));
+                    }
+                }
             }
             (Ok(_), false) => fails.push(format!("{what}: loaded, want problems {}", c["problems"])),
             (Err(e), true) => fails.push(format!("{what}: refused: {e}")),

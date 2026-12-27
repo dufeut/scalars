@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 // MAX_DEPTH (how deep models may nest) and the models keywords are emitted after this file, from dev/lib/models.mjs.
@@ -29,6 +29,40 @@ impl From<&Problem> for Value {
         o.insert("code".into(), Value::String(p.code.into()));
         o.insert("params".into(), Value::Object(p.params.clone()));
         o.insert("message".into(), Value::String(p.message.clone()));
+        Value::Object(o)
+    }
+}
+
+/// One resolved field of a model, from `Model::fields`. `type_name` is a type's name, `array`, `link`, or an embedded
+/// model's full name. `settings` holds those that apply, copied ones included. `items` is an array's entry, and `to`
+/// a link's target (a full name).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    pub type_name: String,
+    pub nullable: bool,
+    pub settings: BTreeMap<&'static str, Value>,
+    pub items: Option<Box<Field>>,
+    pub to: Option<String>,
+    pub many: bool,
+    pub one: bool,
+}
+
+/// The field as a JSON object, `{type_name, nullable, settings, items, to, many, one}`.
+impl From<&Field> for Value {
+    fn from(f: &Field) -> Value {
+        let settings: Map<String, Value> = f
+            .settings
+            .iter()
+            .map(|(&k, v)| (k.to_owned(), v.clone()))
+            .collect();
+        let mut o = Map::with_capacity(7);
+        o.insert("type_name".into(), Value::String(f.type_name.clone()));
+        o.insert("nullable".into(), Value::Bool(f.nullable));
+        o.insert("settings".into(), Value::Object(settings));
+        o.insert("items".into(), f.items.as_deref().map_or(Value::Null, Value::from));
+        o.insert("to".into(), f.to.clone().map_or(Value::Null, Value::String));
+        o.insert("many".into(), Value::Bool(f.many));
+        o.insert("one".into(), Value::Bool(f.one));
         Value::Object(o)
     }
 }
@@ -312,7 +346,7 @@ enum FieldKind {
 
 /// A resolved field.
 #[derive(Debug)]
-struct Field {
+struct Resolved {
     kind: FieldKind,
     nullable: bool,
     // The settings validate reads, unpacked once here.
@@ -322,9 +356,9 @@ struct Field {
     scale: i64,
 }
 
-impl Field {
-    fn new(kind: FieldKind, nullable: bool) -> Field {
-        let mut f = Field {
+impl Resolved {
+    fn new(kind: FieldKind, nullable: bool) -> Resolved {
+        let mut f = Resolved {
             kind,
             nullable,
             length: None,
@@ -350,6 +384,7 @@ impl Field {
 /// A loaded model's fields: by name, and as a list built once, not per payload.
 #[derive(Debug)]
 struct Body {
+    name: String,
     fields: HashMap<String, usize>,
     entries: Vec<(String, usize)>,
 }
@@ -358,9 +393,50 @@ struct Body {
 /// of an id (an entity's own, and a link's value).
 #[derive(Debug)]
 struct Arena {
-    fields: Vec<Field>,
+    fields: Vec<Resolved>,
     models: Vec<Body>,
     id_type: (Kind, &'static Meta),
+}
+
+impl Arena {
+    /// The field at `index` as `Model::fields` shows it. Recursion is bounded by load's MAX_DEPTH.
+    fn public(&self, index: usize) -> Field {
+        let f = &self.fields[index];
+        let mut out = Field {
+            type_name: String::new(),
+            nullable: f.nullable,
+            settings: BTreeMap::new(),
+            items: None,
+            to: None,
+            many: false,
+            one: false,
+        };
+        match &f.kind {
+            FieldKind::Type { meta, settings, .. } => {
+                out.type_name = meta.name.to_owned();
+                for (name, value) in settings {
+                    let value = match value {
+                        &Setting::Bool(b) => Value::from(b),
+                        &Setting::Int(n) => Value::from(n),
+                        Setting::List(v) => Value::from(v.list.clone()),
+                    };
+                    out.settings.insert(name, value);
+                }
+            }
+            &FieldKind::Model(m) => out.type_name = self.models[m].name.clone(),
+            &FieldKind::Array(items) => {
+                out.type_name = "array".to_owned();
+                out.items = Some(Box::new(self.public(items)));
+            }
+            FieldKind::Link { to, many, one } => {
+                out.type_name = LINK_KEYWORD.to_owned();
+                out.to = Some(to.clone());
+                out.many = *many;
+                out.one = *one;
+            }
+        }
+        out
+    }
 }
 
 /// One model of a loaded models file. It is safe to share between threads: nothing changes after load.
@@ -421,7 +497,7 @@ pub fn models(data: &Value) -> Result<Models, ModelsError> {
     let id_kind = lookup(ID_TYPE).expect("the id type is in the catalogue");
     let id_type = (id_kind, meta_of(id_kind));
     let id = l.fields.len();
-    l.fields.push(Field::new(
+    l.fields.push(Resolved::new(
         FieldKind::Type {
             kind: id_kind,
             meta: id_type.1,
@@ -446,6 +522,7 @@ pub fn models(data: &Value) -> Result<Models, ModelsError> {
                 .chain(own)
                 .collect();
             Body {
+                name: n.name.clone(),
                 fields: entries.iter().cloned().collect(),
                 entries,
             }
@@ -582,7 +659,7 @@ struct Loader<'a> {
     by_name: HashMap<String, usize>, // "domain:model" -> Node
     defs: Vec<Def<'a>>,              // the written fields first, then `items` defs as they're found
     written: usize,
-    fields: Vec<Field>, // every field resolve built, `items` included
+    fields: Vec<Resolved>, // every field resolve built, `items` included
 }
 
 impl<'a> Loader<'a> {
@@ -1031,7 +1108,7 @@ impl<'a> Loader<'a> {
             },
         };
         self.defs[v].field = Some(self.fields.len());
-        self.fields.push(Field::new(field, nullable));
+        self.fields.push(Resolved::new(field, nullable));
         // The model this field nests, through any `items` (an edge of the nesting graph), and how many `items`
         // levels lie on the way: each counts toward the depth limit like a model.
         let own_items = self.defs[v].items;
@@ -1236,6 +1313,16 @@ impl Model {
         &self.name
     }
 
+    /// Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model is
+    /// named, not expanded.
+    pub fn fields(&self) -> BTreeMap<String, Field> {
+        self.arena.models[self.index]
+            .entries
+            .iter()
+            .map(|(name, index)| (name.clone(), self.arena.public(*index)))
+            .collect()
+    }
+
     /// Checks a payload. Returns the cleaned payload (declared keys only, normalized values, an int field as an
     /// integer, a missing nullable key as null), or a ModelError listing every problem, sorted.
     pub fn validate(&self, payload: &Value) -> Result<Value, ModelError> {
@@ -1358,7 +1445,7 @@ impl<'m> Walker<'m> {
     }
 
     /// The cleaned `v` (None when the key is missing) at location `at`.
-    fn walk(&mut self, field: &'m Field, v: Option<&Value>, at: Option<&Loc<'_>>) -> Value {
+    fn walk(&mut self, field: &'m Resolved, v: Option<&Value>, at: Option<&Loc<'_>>) -> Value {
         let v = match v {
             None | Some(Value::Null) => {
                 if !field.nullable {
@@ -1480,7 +1567,7 @@ impl<'m> Walker<'m> {
     }
 
     /// The settings checked on cleaned text, all of them, in order: length, values, precision.
-    fn limits(&mut self, field: &Field, name: &str, s: &str, at: Option<&Loc<'_>>) {
+    fn limits(&mut self, field: &Resolved, name: &str, s: &str, at: Option<&Loc<'_>>) {
         if let Some(max) = field.length.filter(|&max| longer_than(s, max)) {
             let p = params([("type", name.into()), ("max", max.into())]);
             self.report(at, Reason::TooLong.as_str(), p, None);

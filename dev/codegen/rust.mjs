@@ -8,7 +8,7 @@ import { ID_FIELD, ID_TYPE, LINK_KEYWORD, MAX_DEPTH, VALUE_KEY } from "../lib/mo
 export const RESERVED_RUST = [
     "META", "ALL", "INDEX", "WS", "PARAM_RULES", "ERRORS", "MAX_DEPTH", "ID_FIELD", "ID_TYPE", "LINK_KEYWORD", "VALUE_KEY",
     "Kind", "lookup",
-    "models", "Models", "Model", "ModelError", "ModelsError", "Problem",
+    "models", "Models", "Model", "ModelError", "ModelsError", "Problem", "Field",
 ];
 
 const REGEX_VERSION = lockedVersion("rust/Cargo.lock", "regex"); // the versions the runner tests with
