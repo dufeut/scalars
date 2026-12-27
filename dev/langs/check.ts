@@ -152,6 +152,9 @@ function load(data: unknown): { models?: any; error?: any } {
     }
 }
 
+/** A Field as the cases write it. */
+const fieldJson = ({ typeName, items, ...rest }: any): unknown => ({ type_name: typeName, items: items && fieldJson(items), ...rest });
+
 const loadCases: Record<string, any> = Object.fromEntries(cases.models.load.map((c: any) => [c.name, c]));
 for (const c of cases.models.load) {
     const { models, error } = load(c.data);
@@ -164,6 +167,12 @@ for (const c of cases.models.load) {
     }
     if (!c.ok) fails.push(`models.load ${c.name}: loaded, want problems ${canon(c.problems)}`);
     else if (canon(models.all) !== canon(c.all)) fails.push(`models.load ${c.name}: all ${canon(models.all)}, want ${canon(c.all)}`);
+    for (const [name, wanted] of c.ok ? Object.entries<any>(c.fields ?? {}) : []) {
+        const got = models.get(name).fields();
+        const keys = [...got.keys()];
+        const json = canon(Object.fromEntries(keys.map((k) => [k, fieldJson(got.get(k))])));
+        if (json !== canon(wanted) || canon(keys) !== canon([...keys].sort())) fails.push(`models.load ${c.name}: fields of ${name} are ${json}, want ${canon(wanted)}`);
+    }
 }
 
 function modelOf(c: any): any {
@@ -206,6 +215,9 @@ const ownedModel = scalars.models(owned).get("app:a");
 owned.app.a.s.values[0] = "w";
 owned.app.a.s.values.push("z");
 if (!ownedModel.isValid({ s: "x" }) || ownedModel.isValid({ s: "z" })) fails.push("loaded settings alias the caller's values");
+ownedModel.fields().get("s").settings.values.push("z");
+delete ownedModel.fields().get("s").settings.values;
+if (canon(ownedModel.fields().get("s").settings) !== canon({ values: ["x", "y"] }) || ownedModel.isValid({ s: "z" })) fails.push("fields() shares its settings with the model");
 // Only models() builds a Model or Models: a hand-built one would skip load's checks.
 for (const build of [() => new mod.Models(Symbol("models()"), new Map()), () => new mod.Model(Symbol("models()"), "app:a", new Map())]) {
     try {

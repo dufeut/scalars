@@ -180,6 +180,36 @@ class ModelField {
     }
 }
 
+/**
+ * One resolved field of a model, from `Model.fields()`. `typeName` is a type's name, `array`, `link`, or an embedded
+ * model's full name. `settings` holds those that apply, copied ones included. `items` is an array's entry, and `to` a
+ * link's target (a full name).
+ */
+export type Field = {
+    readonly typeName: string;
+    readonly nullable: boolean;
+    readonly settings: Readonly<Record<string, unknown>>;
+    readonly items: Field | null;
+    readonly to: string | null;
+    readonly many: boolean;
+    readonly one: boolean;
+};
+
+/** `f` as `Model.fields()` shows it, holding copies. */
+function publicField(f: ModelField): Field {
+    const settings: Record<string, unknown> = { ...f.settings };
+    if (f.values) settings.values = [...f.values];
+    return {
+        typeName: f.kind === "type" ? (f.type as Scalar<unknown>).name : f.kind === "model" ? f.model : f.kind,
+        nullable: f.nullable,
+        settings,
+        items: f.items && publicField(f.items),
+        to: f.to,
+        many: f.many,
+        one: f.one,
+    };
+}
+
 /** What a written field names: a type, a model, another field it copies, or a link (LINK_KEYWORD). */
 type Ref = { readonly kind: "type"; readonly type: Scalar<unknown> }
     | { readonly kind: "model"; readonly target: ModelNode }
@@ -614,7 +644,7 @@ const STOP = Symbol("stop");
 /** One model of a loaded models file: `validate(payload)`, `isValid(payload)` and `patch(payload)`. Only `scalars.models()` builds one. */
 export class Model {
     readonly name: string;
-    private readonly fields: ReadonlyMap<string, ModelField>;
+    private readonly byName: ReadonlyMap<string, ModelField>;
     /**
      * [name, field, shadows] in declared order, built once, not per payload. `shadows` marks a name Object.prototype
      * also has (`constructor`): its output key is defined, since a plain assignment would hit the inherited one.
@@ -624,8 +654,17 @@ export class Model {
     constructor(key: typeof INTERNAL, name: string, fields: ReadonlyMap<string, ModelField>) {
         internalOnly(key, "Model");
         this.name = name;
-        this.fields = fields;
+        this.byName = fields;
         this.entries = [...fields].map(([f, field]) => [f, field, Object.hasOwn(Object.prototype, f)] as const);
+    }
+
+    /**
+     * Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model is
+     * named, not expanded. The result is a copy: changing it changes nothing in the model.
+     */
+    fields(): ReadonlyMap<string, Field> {
+        const names = [...this.byName.keys()].sort(compareText);
+        return new Map(names.map((name) => [name, publicField(this.byName.get(name) as ModelField)]));
     }
 
     /**
@@ -729,7 +768,7 @@ function walk(f: ModelField, v: unknown, up: Loc | null, seg: Segment | undefine
 
 /** A value of `model` at `at`; `partial` (a patch's top level) visits only the keys sent. */
 function walkObject(model: Model, v: Record<string, unknown>, at: Loc | null, problems: Located[] | null, partial: boolean): Record<string, unknown> {
-    const fields = model["fields"];
+    const fields = model["byName"];
     for (const k of Object.keys(v)) if (!fields.has(k)) report(problems, { up: at, seg: k }, "unknown_field");
     // A plain assignment runs [[Set]], which an inherited read-only `constructor` (a frozen Object.prototype)
     // refuses: a name Object.prototype has is defined instead. Field names match NAME, so none is "__proto__".

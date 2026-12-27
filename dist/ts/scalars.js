@@ -504,6 +504,21 @@ class ModelField {
         this.limited = this.length !== null || this.values !== null || this.precision !== null;
     }
 }
+/** `f` as `Model.fields()` shows it, holding copies. */
+function publicField(f) {
+    const settings = { ...f.settings };
+    if (f.values)
+        settings.values = [...f.values];
+    return {
+        typeName: f.kind === "type" ? f.type.name : f.kind === "model" ? f.model : f.kind,
+        nullable: f.nullable,
+        settings,
+        items: f.items && publicField(f.items),
+        to: f.to,
+        many: f.many,
+        one: f.one,
+    };
+}
 /** A written field, or an `items` definition (linked to its parent instead of copying the path), during load. */
 class Def {
     isModel = false;
@@ -1002,7 +1017,7 @@ const STOP = Symbol("stop");
 /** One model of a loaded models file: `validate(payload)`, `isValid(payload)` and `patch(payload)`. Only `scalars.models()` builds one. */
 export class Model {
     name;
-    fields;
+    byName;
     /**
      * [name, field, shadows] in declared order, built once, not per payload. `shadows` marks a name Object.prototype
      * also has (`constructor`): its output key is defined, since a plain assignment would hit the inherited one.
@@ -1011,8 +1026,16 @@ export class Model {
     constructor(key, name, fields) {
         internalOnly(key, "Model");
         this.name = name;
-        this.fields = fields;
+        this.byName = fields;
         this.entries = [...fields].map(([f, field]) => [f, field, Object.hasOwn(Object.prototype, f)]);
+    }
+    /**
+     * Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model is
+     * named, not expanded. The result is a copy: changing it changes nothing in the model.
+     */
+    fields() {
+        const names = [...this.byName.keys()].sort(compareText);
+        return new Map(names.map((name) => [name, publicField(this.byName.get(name))]));
     }
     /**
      * The cleaned payload (declared keys only, normalized values, a missing nullable key as null), or throws
@@ -1120,7 +1143,7 @@ function walk(f, v, up, seg, problems) {
 }
 /** A value of `model` at `at`; `partial` (a patch's top level) visits only the keys sent. */
 function walkObject(model, v, at, problems, partial) {
-    const fields = model["fields"];
+    const fields = model["byName"];
     for (const k of Object.keys(v))
         if (!fields.has(k))
             report(problems, { up: at, seg: k }, "unknown_field");
