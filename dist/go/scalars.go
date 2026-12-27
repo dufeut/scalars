@@ -831,12 +831,13 @@ func (f *field) unpack() {
 // model's full name. Settings holds those that apply, copied ones included, each an int64 or a []string; it is
 // never nil. Items is an array's entry, nil otherwise. To is a link's target (a full name), "" otherwise.
 type Field struct {
-	TypeName  string
-	Nullable  bool
-	Settings  map[string]any
-	Items     *Field
-	To        string
-	Many, One bool
+	TypeName string         `json:"type_name"`
+	Nullable bool           `json:"nullable"`
+	Settings map[string]any `json:"settings"`
+	Items    *Field         `json:"items"`
+	To       string         `json:"to"`
+	Many     bool           `json:"many"`
+	One      bool           `json:"one"`
 }
 
 // public is f as Fields shows it, holding copies.

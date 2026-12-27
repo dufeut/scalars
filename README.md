@@ -237,11 +237,18 @@ total = models.get("billing:invoice").fields()["total"]
 total.type_name, total.settings  # "decimal", {"precision": 12, "scale": 2}
 ```
 
+```ts
+const total = models.get("billing:invoice")!.fields().get("total")!; // a Map: use get, not ["total"]
+total.typeName; // "decimal"
+```
+
+Python returns a `dict`, TypeScript a `Map`, Go a `map[string]Field` and Rust a `BTreeMap<String, Field>`.
+
 | Key                                     | Holds                                                                                                                 |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `type_name` (TS `typeName`, Go `TypeName`) | A type's canonical name, `array`, `link`, or an embedded model's full name (`billing:address`).                    |
 | `nullable`                              | Whether the field may be missing or `null`.                                                                           |
-| `settings`                              | The settings that apply, those copied from another field included: `length`, `precision`, `scale`, `fractional_seconds`, `values`. Empty when there are none. |
+| `settings`                              | The settings that apply, those copied from another field included: `length`, `precision`, `scale`, `fractional_seconds`, `values`. One nobody wrote is absent, not filled in with its default (that's in `$meta.params`). |
 | `items`                                 | An `array`'s entry, a field like this one; otherwise `null`.                                                          |
 | `to`, `many`, `one`                     | A `link`'s target, by full name, and its kind; otherwise `null` (`""` in Go), `false`, `false`.                       |
 

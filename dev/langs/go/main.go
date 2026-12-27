@@ -229,22 +229,22 @@ func scalarExamples(list []any) []any {
 	return out
 }
 
-// fieldJSON is a Field as the cases write it.
-func fieldJSON(f scalars.Field) map[string]any {
-	out := map[string]any{"type_name": f.TypeName, "nullable": f.Nullable, "settings": f.Settings, "items": nil, "to": nil, "many": f.Many, "one": f.One}
-	if f.Items != nil {
-		out["items"] = fieldJSON(*f.Items)
-	}
-	if f.To != "" {
-		out["to"] = f.To
-	}
-	return out
-}
-
+// fieldsJSON is what Fields gives as the cases write it: its own JSON, with a To of "" as null.
 func fieldsJSON(fields map[string]scalars.Field) map[string]any {
+	b, err := json.Marshal(fields)
 	out := map[string]any{}
-	for name, f := range fields {
-		out[name] = fieldJSON(f)
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil {
+		fail("Fields as JSON: %v", err)
+	}
+	for _, f := range out {
+		for f, ok := f.(map[string]any); ok; f, ok = f["items"].(map[string]any) {
+			if f["to"] == "" {
+				f["to"] = nil
+			}
+		}
 	}
 	return out
 }
