@@ -1,18 +1,18 @@
 # Handoff
 
-State of the project for whoever picks it up next. Last updated 2026-12-28, with 0.12.0 on `main` and not tagged yet.
+State of the project for whoever picks it up next. Last updated 2026-12-28, with 0.12.0 tagged.
 
 **Keep this file current:** after every big event (a release, a merged feature, a CI break and its fix, a finished review), update this handoff and commit it as its own `docs(handoff)` commit, without waiting to be asked.
 
 ## Where things stand
 
-- **0.12.0** (2026-12-28; a minor bump, breaking; **not tagged yet**: the owner is asked before any tag). From the owner's design for access and unique fields (scalars-db, `docs/superpowers/specs/2026-12-28-access-and-unique-design.md`, sections "Kinds of models" and "`scalars`"):
+- **0.12.0** (2026-12-28; a minor bump, breaking; pushed and tagged `v0.12.0` after CI passed). From the owner's design for access and unique fields (scalars-db, `docs/superpowers/specs/2026-12-28-access-and-unique-design.md`, sections "Kinds of models" and "`scalars`"):
   - `$kind` (`table`, `embedded`, `virtual`; leaving it out means `table`) replaces `$value`. No conversion or special error for the old key: the owner said nobody uses it yet. A refused `$kind` leaves the model's kind null (Go `""`), which fits everywhere, so its uses report nothing more; embedding a table in it is still `not_embedded`, being wrong whatever the kind is. `virtual_stored` judges only what a field uses directly (the model it embeds, or the owner of the field it copies), so a chain of copies fails where it leaves the virtual model.
   - `$db` is skipped on the file, a model and a written field, never under `items` or in a domain. It's for scalars-db and Schema Studio; nothing here reads it.
   - `email` is lowercase. Its form pattern is `typed_pattern` in `html.yaml` (what a person may type before `normalize`), held to the same portable and linear checks. Lowering letters added in Unicode 16 and 17 depends on each language's Unicode version.
   - `ModelKind` and its notes are emitted from `KIND_NOTES` in `dev/lib/models.mjs`, as `Reason` is; no engine spells a kind.
   - Deferred: a mistyped `$kind` is a plain `bad_setting`, whose message doesn't list the three kinds.
-  - scalars-db and scalars-gui pin their own copy and move to this version together, next.
+  - scalars-db, scalars-backend and scalars-gui moved to it the same day.
 
 - **0.11.0** (2026-12-27, pushed and tagged `v0.11.0` after CI passed; a minor bump since Postgres `string` columns break): `fields()` on a model and Postgres columns with settings, the two entries below.
 
