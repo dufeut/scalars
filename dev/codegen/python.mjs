@@ -1,7 +1,7 @@
 // Emits dist/python/scalars.py: the hand-written engine (engine.py, then models.py) followed by one generated record per type.
 import { header, readEngine } from "./common.mjs";
 import { identifiers, metaFields, paramRules } from "./model.mjs";
-import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH, NAME, REF } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, KIND_NOTES, LINK_KEYWORD, MAX_DEPTH, NAME, REF } from "../lib/models.mjs";
 
 /** A ^...$ pattern's source without its anchors. */
 const unanchored = (re) => re.source.replace(/^\^/, "").replace(/\$$/, "");
@@ -74,9 +74,9 @@ export function emitPython(models, version, meta) {
         `# whatever stores the models, never read here.\n` +
         `_ID_FIELD: Final = ${lit(ID_FIELD)}\n_ID_TYPE: Final = ${lit(ID_TYPE)}\n` +
         `_LINK_KEYWORD: Final = ${lit(LINK_KEYWORD)}\n_KIND_KEY: Final = ${lit(KIND_KEY)}\n_DB_KEY: Final = ${lit(DB_KEY)}\n` +
-        `# A model's kind: a table (the default) is stored and has an id; an embedded one lives inside others; a virtual\n` +
-        `# one only validates.\n` +
-        `ModelKind = Literal[${KINDS.map(lit).join(", ")}]\n_KINDS: Final[tuple[ModelKind, ...]] = (${KINDS.map(lit).join(", ")})\n` +
+        `\n\nclass ModelKind:\n    """What a model is for: Model.kind."""\n\n` +
+        Object.entries(KIND_NOTES).map(([k, about]) => `    ${k.toUpperCase()}: Final = ${lit(k)}\n    """${about}"""\n`).join("") +
+        `\n\n_KINDS: Final = (${KINDS.map((k) => `ModelKind.${k.toUpperCase()}`).join(", ")})\n` +
         `# A name, and a reference ([domain:]name[.field]); unanchored, for fullmatch (with match, "$" would accept a final "\\n").\n` +
         `_NAME_PATTERN: Final = ${lit(unanchored(NAME))}\n_REF_PATTERN: Final = ${lit(unanchored(REF))}\n`;
     return { "python/scalars.py": `${top}${ENGINE}\n\n${tables}\n${table}\n${names}\n\n${every}\n` };

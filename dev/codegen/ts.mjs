@@ -3,7 +3,7 @@
 import ts from "typescript";
 import { fail, header, readEngine } from "./common.mjs";
 import { identifiers, metaFields, paramRules, pascal } from "./model.mjs";
-import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH, NAME, REF } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KIND_KEY, KIND_NOTES, LINK_KEYWORD, MAX_DEPTH, NAME, REF } from "../lib/models.mjs";
 
 /** Names the engine defines on the `scalars` object, so no type may take them. */
 export const RESERVED_TS = ["get", "all", "models", "__proto__"];
@@ -82,9 +82,12 @@ const LINK_KEYWORD = ${lit(LINK_KEYWORD)};
 /** The key for a model's kind, and the key for whatever stores the models, never read here. */
 const KIND_KEY = ${lit(KIND_KEY)};
 const DB_KEY = ${lit(DB_KEY)};
-/** A table (the default) is stored and has an id; an embedded model lives inside others; a virtual one only validates. */
-export type ModelKind = ${KINDS.map(lit).join(" | ")};
-const KINDS: readonly unknown[] = [${KINDS.map(lit).join(", ")}] satisfies ModelKind[];
+/** What a model is for: \`Model.kind\`. */
+export const ModelKind = {
+${Object.entries(KIND_NOTES).map(([k, about]) => `    /** ${about} */\n    ${pascal(k)}: ${lit(k)},`).join("\n")}
+} as const;
+export type ModelKind = (typeof ModelKind)[keyof typeof ModelKind];
+const KINDS: readonly unknown[] = Object.values(ModelKind);
 /** A domain, model or field name, and a reference: [domain:]name[.field]. */
 const NAME_PATTERN = ${lit(NAME.source)};
 const REF_PATTERN = ${lit(REF.source)};

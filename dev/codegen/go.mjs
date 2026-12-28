@@ -2,7 +2,7 @@
 // Everything is written already gofmt-clean, and the table is plain composite literals, so Go builds it statically.
 import { fail, header, int64, lockedVersion, noLoneSurrogate, readEngine } from "./common.mjs";
 import { engineNames, identifiers, metaFields, paramRules, pascal } from "./model.mjs";
-import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KIND_KEY, KIND_NOTES, LINK_KEYWORD, MAX_DEPTH } from "../lib/models.mjs";
 
 /** Names the engine exports, so no type may take them (nor the Reason constants: see emitGo). */
 export const RESERVED_GO = [
@@ -167,12 +167,11 @@ const kindKey = ${str(KIND_KEY)}
 // dbKey is the key for whatever stores the models, never read here.
 const dbKey = ${str(DB_KEY)}
 
-// ModelKind says what a model is for. A table (the default) is stored and has an id; an embedded model lives inside
-// others; a virtual one only validates.
+// ModelKind says what a model is for.
 type ModelKind string
 
 const (
-${KINDS.map((k) => `\tKind${pascal(k)} ModelKind = ${str(k)}\n`).join("")})
+${Object.entries(KIND_NOTES).map(([k, about]) => `\t// Kind${pascal(k)}: ${about}\n\tKind${pascal(k)} ModelKind = ${str(k)}\n`).join("")})
 
 // paramRules holds the limits of each setting in $meta.params.
 var paramRules = [...]paramRule{

@@ -2171,12 +2171,14 @@ const KIND_KEY: &str = "$kind";
 /// The key for whatever stores the models, never read here.
 const DB_KEY: &str = "$db";
 
-/// What a model is for. A table (the default) is stored and has an id; an embedded model lives inside others; a
-/// virtual one only validates.
+/// What a model is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelKind {
+    /// Stored, with an id: other models link to it. The default.
     Table,
+    /// No id: lives inside the models that hold it.
     Embedded,
+    /// No id: only validates, never stored.
     Virtual,
 }
 

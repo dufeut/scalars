@@ -474,7 +474,7 @@ class _Catalogue:
         self.settings: dict[str, tuple[str, ...]] = {}
         for t in all:  # the tuple of types, not the builtin
             self.settings[t.name] = t.params
-        # Every entity's implicit id field, shared by all of them.
+        # Every table's implicit id field, shared by all of them.
         self.id_field = _Field("type", True, type=_type_named(_ID_TYPE), settings={})
 
 
@@ -500,7 +500,7 @@ def _is_integer(v: _Any) -> bool:
 
 class _Field:
     """A resolved field: kind "type" (a scalar and its settings), "model" (a full model name), "array" (`items`) or
-    _LINK_KEYWORD (`to`, the full name of the entity it points at; its value is an id, checked by `type`, the
+    _LINK_KEYWORD (`to`, the full name of the table it points at; its value is an id, checked by `type`, the
     _ID_TYPE scalar). The settings validate reads are unpacked here once, at load."""
 
     __slots__ = ("kind", "nullable", "type", "settings", "allowed", "model", "target", "items", "to", "many", "one",
@@ -540,15 +540,16 @@ def _public_field(f: _Field) -> Field:
 class _Def:
     """A written field, or an `items` definition (linked to its parent instead of copying the path), during load."""
 
-    __slots__ = ("segments", "up", "raw", "domain", "ref", "items", "field", "leaf", "arrays", "failed",
+    __slots__ = ("segments", "up", "raw", "domain", "owner", "ref", "items", "field", "leaf", "arrays", "failed",
                  "index", "low", "on_stack", "done", "self_loop")
     is_model = False
 
-    def __init__(self, segments: list[_Any] | None, raw: _Any, domain: str, up: _Def | None = None) -> None:
+    def __init__(self, segments: list[_Any] | None, raw: _Any, domain: str, owner: _Node, up: _Def | None = None) -> None:
         self.segments = segments
         self.up = up
         self.raw = raw
         self.domain = domain
+        self.owner = owner  # the model it's written in
         # ("type", Scalar) | ("model", _Node) | ("field", _Def) | (_LINK_KEYWORD, None)
         self.ref: tuple[str, _Any] | None = None
         self.items: _Def | None = None
@@ -575,17 +576,15 @@ class _Def:
 class _Node:
     """A model during load."""
 
-    __slots__ = ("name", "fields", "list", "entity", "value", "index", "low", "on_stack", "done", "self_loop")
+    __slots__ = ("name", "fields", "list", "kind", "index", "low", "on_stack", "done", "self_loop")
     is_model = True
 
     def __init__(self, name: str) -> None:
         self.name = name
         self.fields: dict[str, _Def] = {}
         self.list: list[_Def] = []
-        # An entity can be linked to and has an id; a value can be embedded. A bad _VALUE_KEY is reported once and
-        # makes the model both, so embedding it or linking to it reports nothing more.
-        self.entity = True
-        self.value = False
+        # None once a bad _KIND_KEY is reported: it fits everywhere, so using the model reports nothing more.
+        self.kind: str | None = ModelKind.TABLE
         self.index = -1
         self.low = -1
         self.on_stack = False
@@ -617,7 +616,7 @@ class _Loader:
     def names(self, data: dict[_Any, _Any]) -> None:
         """1. Names. A badly named entry is reported and its content isn't examined."""
         for d, domain in data.items():
-            if d == "$schema":
+            if d == "$schema" or d == _DB_KEY:
                 continue
             if not self.named(d):
                 self.report([d], "bad_name")
@@ -641,13 +640,12 @@ class _Loader:
                 node = _Node(f"{d}:{m}")
                 self.nodes[node.name] = node
                 for f, raw in fields.items():
-                    if f == _VALUE_KEY:
-                        if raw is True:
-                            node.entity = False
-                            node.value = True
-                        elif raw is not False:
+                    if f == _DB_KEY:
+                        continue
+                    if f == _KIND_KEY:
+                        node.kind = raw if raw in _KINDS else None
+                        if node.kind is None:
                             self.report([d, m, f], "bad_setting")
-                            node.value = True
                         continue
                     if not self.named(f):
                         self.report([d, m, f], "bad_name")
@@ -655,7 +653,7 @@ class _Loader:
                     if f == _ID_FIELD:
                         self.report([d, m, f], "reserved")
                         continue
-                    df = _Def([d, m, f], raw, d)
+                    df = _Def([d, m, f], raw, d, node)
                     node.fields[f] = df
                     node.list.append(df)
                     self.defs.append(df)
@@ -722,7 +720,7 @@ class _Loader:
             if step == 0 and v.ref is not None and (v.ref[0] == "model" or v.ref[0] == "field"):
                 return v.ref[1]
             if step == 1 and self.takes_items(v):
-                v.items = _Def(None, v.raw["items"], v.domain, v)
+                v.items = _Def(None, v.raw["items"], v.domain, v.owner, v)
                 self.parse(v.items)
                 return v.items
         return None
@@ -821,11 +819,16 @@ class _Loader:
         one = base.one
         failed = False
         before = _b.len(self.problems)
-        # Only a value can be embedded (DDD's aggregate rule). A copy of an embedding field was checked at its source.
-        if kind == "model" and not target.value:
-            self.report(v.path(), "not_value")
+        # What this field uses directly: the model it embeds, or the one whose field it copies. What a copy embeds
+        # was checked at its source, and a chain of copies out of a virtual model fails where it leaves it.
+        used = target.kind if kind == "model" else target.owner.kind if kind == "field" else None
+        if used == ModelKind.VIRTUAL and v.owner.kind in (ModelKind.TABLE, ModelKind.EMBEDDED):
+            self.report(v.path(), "virtual_stored")
+        elif kind == "model" and used == ModelKind.TABLE:
+            # Only an embedded model goes inside another (DDD's aggregate rule), or a virtual one inside a virtual one.
+            self.report(v.path(), "not_embedded")
         for key in written:
-            if key == "type":
+            if key == "type" or (key == _DB_KEY and v.up is None):
                 continue
             if key == "nullable":
                 if self.check_setting(None, v, key):
@@ -904,8 +907,8 @@ class _Loader:
         v.arrays = 0 if src is None else 1 + src.arrays if src is v.items else src.arrays
 
     def link_target(self, v: _Def) -> str | None:
-        """The full name of the entity v's written `to` names, resolved in the domain where it's written, or None
-        once reported. A field part is `not_entity` whether or not that field exists."""
+        """The full name of the table v's written `to` names, resolved in the domain where it's written, or None
+        once reported. A field part is `not_table` whether or not that field exists."""
         value = v.raw["to"]
         m = self.cat.ref.fullmatch(value) if _b.isinstance(value, _b.str) else None
         if not _b.isinstance(value, _b.str):
@@ -916,10 +919,10 @@ class _Loader:
             domain, name, field = m.groups()
             home = f"{v.domain if domain is None else domain}:{name}"
             target = self.nodes.get(home)
-            if field is None and target is not None and target.entity:
+            if field is None and target is not None and target.kind in (ModelKind.TABLE, None):
                 return home
-            not_entity = field is not None or target is not None or (domain is None and _type_named(name) is not None)
-            code = "not_entity" if not_entity else "unresolved"
+            not_table = field is not None or target is not None or (domain is None and _type_named(name) is not None)
+            code = "not_table" if not_table else "unresolved"
         self.report(v.path("to"), code)
         return None
 
@@ -1006,11 +1009,12 @@ class Model:
     """One model of a loaded models file: `validate(payload)`, `is_valid(payload)` and `patch(payload)`. Only
     `models()` builds one."""
 
-    __slots__ = ("name", "_fields", "_entries")
+    __slots__ = ("name", "kind", "_fields", "_entries")
 
-    def __init__(self, key: _Obj, name: str, fields: dict[str, _Field]) -> None:
+    def __init__(self, key: _Obj, name: str, kind: str, fields: dict[str, _Field]) -> None:
         _internal_only(key, "Model")
         self.name = name
+        self.kind = kind  # one of ModelKind
         self._fields = fields
         self._entries = _b.tuple(fields.items())  # (name, field) in declared order, built once, not per payload
 
@@ -1018,7 +1022,7 @@ class Model:
         return f"<Model {self.name}>"
 
     def fields(self) -> dict[str, Field]:
-        """Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model
+        """Every field by name, resolved, in name order. A table's implicit `id` is one of them; an embedded model
         is named, not expanded. The result is a copy: changing it changes nothing in the model."""
         return {name: _public_field(self._fields[name]) for name in _b.sorted(self._fields)}
 
@@ -1237,11 +1241,11 @@ def models(data: _Obj) -> Models:
         raise ModelsError(_sorted(loaded.problems))
     by_name: dict[str, Model] = {}
     for node in loaded.nodes.values():
-        # An entity's implicit id comes first: a uuid v7, missing or None until the record is saved.
-        fields: dict[str, _Field] = {_ID_FIELD: cat.id_field} if node.entity else {}
+        # A table's implicit id comes first: a uuid v7, missing or None until the record is saved.
+        fields: dict[str, _Field] = {_ID_FIELD: cat.id_field} if node.kind == ModelKind.TABLE else {}
         for f, d in node.fields.items():
             fields[f] = d.field  # type: ignore[assignment]
-        by_name[node.name] = Model(_INTERNAL, node.name, fields)
+        by_name[node.name] = Model(_INTERNAL, node.name, node.kind, fields)  # type: ignore[arg-type]
     # Each model field points at its Model once, here, so validate never looks a model up by name.
     for field in loaded.fields:
         if field.kind == "model":
@@ -1293,10 +1297,20 @@ _ID_TYPE: Final = "uuid_v7"
 _LINK_KEYWORD: Final = "link"
 _KIND_KEY: Final = "$kind"
 _DB_KEY: Final = "$db"
-# A model's kind: a table (the default) is stored and has an id; an embedded one lives inside others; a virtual
-# one only validates.
-ModelKind = Literal["table", "embedded", "virtual"]
-_KINDS: Final[tuple[ModelKind, ...]] = ("table", "embedded", "virtual")
+
+
+class ModelKind:
+    """What a model is for: Model.kind."""
+
+    TABLE: Final = "table"
+    """Stored, with an id: other models link to it. The default."""
+    EMBEDDED: Final = "embedded"
+    """No id: lives inside the models that hold it."""
+    VIRTUAL: Final = "virtual"
+    """No id: only validates, never stored."""
+
+
+_KINDS: Final = (ModelKind.TABLE, ModelKind.EMBEDDED, ModelKind.VIRTUAL)
 # A name, and a reference ([domain:]name[.field]); unanchored, for fullmatch (with match, "$" would accept a final "\n").
 _NAME_PATTERN: Final = "[a-z][a-z0-9_]*"
 _REF_PATTERN: Final = "(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\\.([a-z][a-z0-9_]*))?"

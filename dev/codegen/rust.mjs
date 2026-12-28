@@ -2,7 +2,7 @@
 // Everything is written rustfmt-clean, and every static is a plain constant expression, so nothing runs at load.
 import { header, int64, lockedVersion, noLoneSurrogate, readEngine } from "./common.mjs";
 import { engineNames, identifiers, metaFields, paramRules, pascal } from "./model.mjs";
-import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, KIND_NOTES, LINK_KEYWORD, MAX_DEPTH } from "../lib/models.mjs";
 
 /** Names the engine defines and the statics it uses, so no type may take them (only upper-case ones can meet a type). */
 export const RESERVED_RUST = [
@@ -149,11 +149,10 @@ const KIND_KEY: &str = ${str(KIND_KEY)};
 /// The key for whatever stores the models, never read here.
 const DB_KEY: &str = ${str(DB_KEY)};
 
-/// What a model is for. A table (the default) is stored and has an id; an embedded model lives inside others; a
-/// virtual one only validates.
+/// What a model is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelKind {
-${KINDS.map((k) => `    ${pascal(k)},\n`).join("")}}
+${Object.entries(KIND_NOTES).map(([k, about]) => `    /// ${about}\n    ${pascal(k)},\n`).join("")}}
 
 impl ModelKind {
     pub const fn as_str(self) -> &'static str {

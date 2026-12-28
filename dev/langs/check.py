@@ -188,6 +188,9 @@ for c in cases["models"]["load"]:
         fails.append(f"models.load {c['name']}: loaded, want problems {want(c['problems'])}")
     elif loaded.all != tuple(c["all"]):
         fails.append(f"models.load {c['name']}: all {loaded.all}, want {c['all']}")
+    kinds = {name: loaded.get(name).kind for name in loaded.all}
+    if kinds != c.get("kinds", kinds):
+        fails.append(f"models.load {c['name']}: kinds {kinds}, want {c['kinds']}")
     for name, wanted in c.get("fields", {}).items() if c["ok"] else ():
         got = {k: field_json(f) for k, f in loaded.get(name).fields().items()}
         # Compared as JSON text: a setting written 12.0 must come back as the integer 12.
@@ -246,7 +249,7 @@ owned_model.fields()["s"].settings.clear()
 if owned_model.fields()["s"].settings != {"values": ["x", "y"]} or owned_model.is_valid({"s": "z"}):
     fails.append("fields() shares its settings with the model")
 # Only models() builds a Model or Models: a hand-built one would skip load's checks.
-for build in (lambda: scalars.Models(object(), {}), lambda: scalars.Model(object(), "app:a", {})):
+for build in (lambda: scalars.Models(object(), {}), lambda: scalars.Model(object(), "app:a", "table", {})):
     try:
         build()
         fails.append("a Model or Models was built without models()")

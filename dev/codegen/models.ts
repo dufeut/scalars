@@ -119,7 +119,7 @@ interface Catalogue {
     readonly name: RegExp;
     readonly ref: RegExp;
     readonly settings: ReadonlyMap<string, readonly string[]>;
-    /** Every entity's implicit id field, shared by all of them. */
+    /** Every table's implicit id field, shared by all of them. */
     readonly id: ModelField;
 }
 
@@ -134,7 +134,7 @@ function typeNamed(name: string): Scalar<unknown> | undefined {
 
 /**
  * A resolved field: kind "type" (a scalar and its settings), "model" (a full model name), "array" (`items`) or
- * LINK_KEYWORD (`to`, the full name of the entity it points at; its value is an id, checked by `type`, the ID_TYPE scalar).
+ * LINK_KEYWORD (`to`, the full name of the table it points at; its value is an id, checked by `type`, the ID_TYPE scalar).
  */
 class ModelField {
     readonly kind: "type" | "model" | "array" | typeof LINK_KEYWORD;
@@ -223,6 +223,7 @@ class Def {
     readonly up: Def | null;
     readonly raw: unknown;
     readonly domain: string;
+    readonly owner: ModelNode; // the model it's written in
     ref: Ref | null = null;
     items: Def | null = null;
     field: ModelField | null = null;
@@ -235,10 +236,11 @@ class Def {
     done = false;
     selfLoop = false;
 
-    constructor(segments: readonly Segment[] | null, raw: unknown, domain: string, up: Def | null) {
+    constructor(segments: readonly Segment[] | null, raw: unknown, domain: string, owner: ModelNode, up: Def | null) {
         this.segments = segments;
         this.raw = raw;
         this.domain = domain;
+        this.owner = owner;
         this.up = up;
     }
 
@@ -263,12 +265,8 @@ class ModelNode {
     readonly name: string;
     readonly fields = new Map<string, Def>();
     readonly list: Def[] = [];
-    /**
-     * An entity can be linked to and has an id; a value can be embedded. A bad VALUE_KEY is reported once and makes
-     * the model both, so embedding it or linking to it reports nothing more.
-     */
-    entity = true;
-    value = false;
+    /** Null once a bad KIND_KEY is reported: it fits everywhere, so using the model reports nothing more. */
+    kind: ModelKind | null = ModelKind.Table;
     index = -1;
     low = -1;
     onStack = false;
@@ -307,7 +305,7 @@ class Loader {
     private names(data: Record<string, unknown>): void {
         const rx = this.cat.name;
         for (const [d, domain] of Object.entries(data)) {
-            if (d === "$schema") continue;
+            if (d === "$schema" || d === DB_KEY) continue;
             if (!rx.test(d)) { this.report([d], "bad_name"); continue; }
             if (!isObject(domain)) { this.report([d], "not_object"); continue; }
             for (const [m, fields] of Object.entries(domain)) {
@@ -318,14 +316,15 @@ class Loader {
                 const node = new ModelNode(`${d}:${m}`);
                 this.nodes.set(node.name, node);
                 for (const [f, raw] of Object.entries(fields)) {
-                    if (f === VALUE_KEY) {
-                        if (raw === true) { node.entity = false; node.value = true; }
-                        else if (raw !== false) { this.report([d, m, f], "bad_setting"); node.value = true; }
+                    if (f === DB_KEY) continue;
+                    if (f === KIND_KEY) {
+                        node.kind = KINDS.includes(raw) ? (raw as ModelKind) : null;
+                        if (node.kind === null) this.report([d, m, f], "bad_setting");
                         continue;
                     }
                     if (!rx.test(f)) { this.report([d, m, f], "bad_name"); continue; }
                     if (f === ID_FIELD) { this.report([d, m, f], "reserved"); continue; }
-                    const df = new Def([d, m, f], raw, d, null);
+                    const df = new Def([d, m, f], raw, d, node, null);
                     node.fields.set(f, df);
                     node.list.push(df);
                     this.defs.push(df);
@@ -382,7 +381,7 @@ class Loader {
             const step = frame.step++;
             if (step === 0 && v.ref !== null && (v.ref.kind === "model" || v.ref.kind === "field")) return v.ref.target;
             if (step === 1 && this.takesItems(v)) {
-                const items = new Def(null, (v.raw as Record<string, unknown>).items, v.domain, v);
+                const items = new Def(null, (v.raw as Record<string, unknown>).items, v.domain, v.owner, v);
                 v.items = items;
                 this.parse(items);
                 return items;
@@ -482,10 +481,15 @@ class Loader {
         let one = base.one;
         let failed = false;
         const before = this.problems.length;
-        // Only a value can be embedded (DDD's aggregate rule). A copy of an embedding field was checked at its source.
-        if (ref.kind === "model" && !ref.target.value) this.report(v.path(), "not_value");
+        // What this field uses directly: the model it embeds, or the one whose field it copies. What a copy embeds
+        // was checked at its source, and a chain of copies out of a virtual model fails where it leaves it.
+        const used = ref.kind === "model" ? ref.target : ref.kind === "field" ? ref.target.owner : null;
+        const stored = v.owner.kind === ModelKind.Table || v.owner.kind === ModelKind.Embedded;
+        if (stored && used?.kind === ModelKind.Virtual) this.report(v.path(), "virtual_stored");
+        // Only an embedded model goes inside another (DDD's aggregate rule), or a virtual one inside a virtual one.
+        else if (ref.kind === "model" && ref.target.kind === ModelKind.Table) this.report(v.path(), "not_embedded");
         for (const key of Object.keys(written)) {
-            if (key === "type") continue;
+            if (key === "type" || (key === DB_KEY && v.up === null)) continue;
             if (key === "nullable") {
                 if (this.checkSetting(null, v, key)) nullable = written[key] as boolean;
             } else if (!allowed.includes(key)) this.report(v.path(key), "unknown_setting");
@@ -539,8 +543,8 @@ class Loader {
     }
 
     /**
-     * The full name of the entity v's written `to` names, resolved in the domain where it's written, or null once
-     * reported. A field part is `not_entity` whether or not that field exists.
+     * The full name of the table v's written `to` names, resolved in the domain where it's written, or null once
+     * reported. A field part is `not_table` whether or not that field exists.
      */
     private linkTarget(v: Def): string | null {
         const value = (v.raw as Record<string, unknown>).to;
@@ -552,9 +556,9 @@ class Loader {
             const [, domain, name, field] = m;
             const home = `${domain ?? v.domain}:${name}`;
             const target = this.nodes.get(home);
-            if (field === undefined && target !== undefined && target.entity) return home;
-            const notEntity = field !== undefined || target !== undefined || (domain === undefined && typeNamed(name) !== undefined);
-            code = notEntity ? "not_entity" : "unresolved";
+            if (field === undefined && target !== undefined && (target.kind === ModelKind.Table || target.kind === null)) return home;
+            const notTable = field !== undefined || target !== undefined || (domain === undefined && typeNamed(name) !== undefined);
+            code = notTable ? "not_table" : "unresolved";
         }
         this.report(v.path("to"), code);
         return null;
@@ -644,6 +648,7 @@ const STOP = Symbol("stop");
 /** One model of a loaded models file: `validate(payload)`, `isValid(payload)` and `patch(payload)`. Only `scalars.models()` builds one. */
 export class Model {
     readonly name: string;
+    readonly kind: ModelKind;
     private readonly byName: ReadonlyMap<string, ModelField>;
     /**
      * [name, field, shadows] in declared order, built once, not per payload. `shadows` marks a name Object.prototype
@@ -651,15 +656,16 @@ export class Model {
      */
     private readonly entries: readonly (readonly [string, ModelField, boolean])[];
 
-    constructor(key: typeof INTERNAL, name: string, fields: ReadonlyMap<string, ModelField>) {
+    constructor(key: typeof INTERNAL, name: string, kind: ModelKind, fields: ReadonlyMap<string, ModelField>) {
         internalOnly(key, "Model");
         this.name = name;
+        this.kind = kind;
         this.byName = fields;
         this.entries = [...fields].map(([f, field]) => [f, field, Object.hasOwn(Object.prototype, f)] as const);
     }
 
     /**
-     * Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model is
+     * Every field by name, resolved, in name order. A table's implicit `id` is one of them; an embedded model is
      * named, not expanded. The result is a copy: changing it changes nothing in the model.
      */
     fields(): ReadonlyMap<string, Field> {
@@ -885,10 +891,10 @@ function loadModels(data: unknown): Models {
     const byName = new Map<string, Model>();
     for (const node of loaded.nodes.values()) {
         const fields = new Map<string, ModelField>();
-        // An entity's implicit id comes first: a uuid v7, missing or null until the record is saved.
-        if (node.entity) fields.set(ID_FIELD, loaded.cat.id);
+        // A table's implicit id comes first: a uuid v7, missing or null until the record is saved.
+        if (node.kind === ModelKind.Table) fields.set(ID_FIELD, loaded.cat.id);
         for (const [f, d] of node.fields) fields.set(f, d.field as ModelField);
-        byName.set(node.name, new Model(INTERNAL, node.name, fields));
+        byName.set(node.name, new Model(INTERNAL, node.name, node.kind as ModelKind, fields));
     }
     // Each model field points at its Model once, here, so validate never looks a model up by name.
     for (const field of loaded.fields) if (field.kind === "model") field.target = byName.get(field.model) as Model;

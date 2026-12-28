@@ -1875,13 +1875,15 @@ const kindKey = "$kind"
 // dbKey is the key for whatever stores the models, never read here.
 const dbKey = "$db"
 
-// ModelKind says what a model is for. A table (the default) is stored and has an id; an embedded model lives inside
-// others; a virtual one only validates.
+// ModelKind says what a model is for.
 type ModelKind string
 
 const (
+	// KindTable: Stored, with an id: other models link to it. The default.
 	KindTable ModelKind = "table"
+	// KindEmbedded: No id: lives inside the models that hold it.
 	KindEmbedded ModelKind = "embedded"
+	// KindVirtual: No id: only validates, never stored.
 	KindVirtual ModelKind = "virtual"
 )
 

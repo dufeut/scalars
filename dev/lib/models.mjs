@@ -18,7 +18,13 @@ export const LINK_KEYWORD = "link";
  * `embedded` model lives inside others; a `virtual` one is never stored, so only virtual models may use it.
  */
 export const KIND_KEY = "$kind";
-export const KINDS = ["table", "embedded", "virtual"];
+/** Each kind and what it means, in the words the generated files use. */
+export const KIND_NOTES = {
+    table: "Stored, with an id: other models link to it. The default.",
+    embedded: "No id: lives inside the models that hold it.",
+    virtual: "No id: only validates, never stored.",
+};
+export const KINDS = Object.keys(KIND_NOTES);
 /** Settings for whatever stores the models: allowed on the file, a model and a written field, and never read here. */
 export const DB_KEY = "$db";
 /** The settings a link takes besides `nullable`. Models-only, like `items`: not in `$meta.params`. */

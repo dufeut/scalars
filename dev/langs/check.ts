@@ -167,6 +167,8 @@ for (const c of cases.models.load) {
     }
     if (!c.ok) fails.push(`models.load ${c.name}: loaded, want problems ${canon(c.problems)}`);
     else if (canon(models.all) !== canon(c.all)) fails.push(`models.load ${c.name}: all ${canon(models.all)}, want ${canon(c.all)}`);
+    const kinds = canon(Object.fromEntries(models.all.map((name: string) => [name, models.get(name).kind])));
+    if (c.kinds && kinds !== canon(c.kinds)) fails.push(`models.load ${c.name}: kinds ${kinds}, want ${canon(c.kinds)}`);
     for (const [name, wanted] of c.ok ? Object.entries<any>(c.fields ?? {}) : []) {
         const got = models.get(name).fields();
         const keys = [...got.keys()];
@@ -219,7 +221,7 @@ ownedModel.fields().get("s").settings.values.push("z");
 delete ownedModel.fields().get("s").settings.values;
 if (canon(ownedModel.fields().get("s").settings) !== canon({ values: ["x", "y"] }) || ownedModel.isValid({ s: "z" })) fails.push("fields() shares its settings with the model");
 // Only models() builds a Model or Models: a hand-built one would skip load's checks.
-for (const build of [() => new mod.Models(Symbol("models()"), new Map()), () => new mod.Model(Symbol("models()"), "app:a", new Map())]) {
+for (const build of [() => new mod.Models(Symbol("models()"), new Map()), () => new mod.Model(Symbol("models()"), "app:a", "table", new Map())]) {
     try {
         build();
         fails.push("a Model or Models was built without models()");
