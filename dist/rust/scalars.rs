@@ -3494,22 +3494,24 @@ pub static DURATION: Text = Text {
 
 /// Email address: Like name@example.com.
 ///
-/// An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Whether a mail server delivers to a non-ASCII address is its own matter.
+/// An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Always lowercase, so one address is one text and a plain unique index is enough. Whether a mail server delivers to a non-ASCII address is its own matter.
 pub static EMAIL: Text = Text {
     meta: Meta {
         name: "email",
         label: "Email address",
         hint: "Like name@example.com",
         error: "That email looks wrong. Try user@example.com.",
-        details: "An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Whether a mail server delivers to a non-ASCII address is its own matter.",
+        details: "An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Always lowercase, so one address is one text and a plain unique index is enough. Whether a mail server delivers to a non-ASCII address is its own matter.",
         level: "core",
         primitive: "string",
         aliases: &["email_address", "mail"],
         params: &[],
         check: None,
     },
-    steps: &[Step::Trim],
-    pattern: Some(r"^[^@\x09-\x0D\x20]+@[^@\x09-\x0D\x20][^.@\x09-\x0D\x20]*\.[^@\x09-\x0D\x20]+$"),
+    steps: &[Step::Trim, Step::Lowercase],
+    pattern: Some(
+        r"^[^@A-Z\x09-\x0D\x20]+@[^@A-Z\x09-\x0D\x20][^.@A-Z\x09-\x0D\x20]*\.[^@A-Z\x09-\x0D\x20]+$",
+    ),
     min_len: 5,
     max_len: usize::MAX,
     rule: None,

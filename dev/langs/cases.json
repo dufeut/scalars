@@ -31,6 +31,10 @@
     "validate": [
         { "type": "email", "in": "  user@example.com ", "ok": true, "out": "user@example.com" },
         { "type": "email", "in": "user@", "ok": false, "reason": "pattern" },
+        { "type": "email", "in": " Ana@Example.COM ", "ok": true, "out": "ana@example.com" },
+        { "type": "email", "in": "É@Example.com", "ok": true, "out": "é@example.com" },
+        { "type": "email", "in": "İ@example.com", "ok": true, "out": "i̇@example.com" },
+        { "type": "email", "in": "ΑΣ@example.com", "ok": true, "out": "ας@example.com" },
         { "type": "uuid", "in": " F81D4FAE-7DEC-11D0-A765-00A0C91E6BF6 ", "ok": true, "out": "f81d4fae-7dec-11d0-a765-00a0c91e6bf6" },
         { "type": "iban", "in": " gb82 west 1234 5698 7654 32 ", "ok": true, "out": "GB82WEST12345698765432" },
         { "type": "country", "in": "ß", "ok": true, "out": "SS" },

@@ -105,7 +105,8 @@ for (const t of Object.values(types)) {
         }
         for (const v of ex.invalid ?? []) {
             assert.equal(validate(v), false, `JSON accepts invalid ${JSON.stringify(v)}`);
-            if (html && typeof v === "string") assert.equal(html.test(v), false, `HTML pattern accepts invalid ${JSON.stringify(v)}`);
+            // A form may take what normalize then makes valid (an email with capitals), nothing else.
+            if (html && typeof v === "string" && !refValidate(distT, v).ok) assert.equal(html.test(v), false, `HTML pattern accepts invalid ${JSON.stringify(v)}`);
         }
         for (const v of ex.check_invalid ?? []) {
             // Passes every pattern-only layer; only the check (in the reference and the languages) rejects it.

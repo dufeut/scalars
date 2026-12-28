@@ -14,6 +14,10 @@
                 "propertyNames": { "not": { "enum": ["pattern", "title", "placeholder"] } },
                 "additionalProperties": { "type": ["string", "null"] }
             },
+            "typed_pattern": {
+                "type": "string",
+                "description": "What a person may type, before normalize, when the type's own pattern is narrower than that (an email is lowercase, but nobody has to type it so). Anchored ^...$. attrs.pattern is made from it, and it stays out of dist."
+            },
             "options": {
                 "type": ["object", "null"],
                 "properties": {

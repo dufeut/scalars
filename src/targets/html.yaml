@@ -93,6 +93,7 @@ email:
     inputmode: email
     autocapitalize: null
     spellcheck: null
+  typed_pattern: '^[^@\x09-\x0D\x20]+@[^@\x09-\x0D\x20][^.@\x09-\x0D\x20]*\.[^@\x09-\x0D\x20]+$'
   note: 'Not type="email": browsers reject non-ASCII local parts there.'
 hostname:
   attrs:

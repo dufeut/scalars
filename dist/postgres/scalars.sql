@@ -441,7 +441,7 @@ LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
 SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF char_length(v) < 5 THEN RETURN 'too_short'; END IF;
-    IF v !~ E'^[^@\\x09-\\x0D\\x20]+@[^@\\x09-\\x0D\\x20][^.@\\x09-\\x0D\\x20]*\\.[^@\\x09-\\x0D\\x20]+$' THEN RETURN 'pattern'; END IF;
+    IF v !~ E'^[^@A-Z\\x09-\\x0D\\x20]+@[^@A-Z\\x09-\\x0D\\x20][^.@A-Z\\x09-\\x0D\\x20]*\\.[^@A-Z\\x09-\\x0D\\x20]+$' THEN RETURN 'pattern'; END IF;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE FUNCTION scalars.is_email(v text) RETURNS boolean

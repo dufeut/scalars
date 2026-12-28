@@ -16,7 +16,7 @@ const { scalars } = build(root);
 
 test("model: email", () => {
     const m = toModel(scalars).find((t) => t.name === "email");
-    assert.deepEqual([m.kind, m.steps, m.minLen, m.maxLen], ["text", ["trim"], 5, null]);
+    assert.deepEqual([m.kind, m.steps, m.minLen, m.maxLen], ["text", ["trim", "lowercase"], 5, null]);
 });
 
 test("model: lengths come from schema and pattern", () => {
@@ -87,7 +87,7 @@ test("go: patterns, reserved names, static table", () => {
 test("rust: patterns, reserved names, static table", () => {
     const rs = emitRust(toModel(scalars), scalars.version, scalars.$meta)["rust/scalars.rs"];
     assert.match(rs, /^\/\/ Code generated .* DO NOT EDIT\.$/m);
-    assert.ok(rs.includes(`    pattern: Some(r"${scalars.types.email.schema.pattern}"),\n`), "patterns are raw strings");
+    assert.ok(rs.includes(`    pattern: Some(r"${scalars.types.slug.schema.pattern}"),\n`), "patterns are raw strings");
     assert.ok(rs.includes("    steps: &[Step::Trim, Step::Lowercase],\n"), "steps are variants");
     assert.ok(rs.includes("    re: OnceLock::new(),\n"), "the regex waits for first use");
     const probe = { name: "probe", label: "L", hint: "H", error: "E", details: "", level: "core", primitive: "string", aliases: [], params: [], kind: "text", steps: [], check: null, minLen: 0, maxLen: null };

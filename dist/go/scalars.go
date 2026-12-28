@@ -2459,7 +2459,7 @@ var scalarDuration = TextScalar{
 
 // Email is Email address: Like name@example.com.
 //
-// An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Whether a mail server delivers to a non-ASCII address is its own matter.
+// An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Always lowercase, so one address is one text and a plain unique index is enough. Whether a mail server delivers to a non-ASCII address is its own matter.
 var Email = &scalarEmail
 
 var scalarEmail = TextScalar{
@@ -2468,15 +2468,15 @@ var scalarEmail = TextScalar{
 		Label:     "Email address",
 		Hint:      "Like name@example.com",
 		Error:     "That email looks wrong. Try user@example.com.",
-		Details:   "An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Whether a mail server delivers to a non-ASCII address is its own matter.",
+		Details:   "An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Always lowercase, so one address is one text and a plain unique index is enough. Whether a mail server delivers to a non-ASCII address is its own matter.",
 		Level:     "core",
 		Primitive: "string",
 		Aliases:   []string{"email_address", "mail"},
 		Valid:     []any{"user@example.com", "first.last+tag@sub.example.co.uk", "用户@例子.广告"},
-		Invalid:   []any{"user@", "user example.com"},
+		Invalid:   []any{"user@", "user example.com", "Ana@example.com"},
 	},
-	steps:   []step{stepTrim},
-	pattern: `^[^@\x09-\x0D\x20]+@[^@\x09-\x0D\x20][^.@\x09-\x0D\x20]*\.[^@\x09-\x0D\x20]+$`,
+	steps:   []step{stepTrim, stepLowercase},
+	pattern: `^[^@A-Z\x09-\x0D\x20]+@[^@A-Z\x09-\x0D\x20][^.@A-Z\x09-\x0D\x20]*\.[^@A-Z\x09-\x0D\x20]+$`,
 	minLen:  5,
 	maxLen:  noMax,
 }

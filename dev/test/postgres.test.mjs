@@ -121,6 +121,16 @@ test("every example gets the reference's reason from scalars.<type>_reason", asy
     await pg.close();
 });
 
+test("an email is stored in lowercase only: Postgres refuses a capital instead of changing it", async () => {
+    const pg = new PGlite();
+    await pg.exec(`${sql}; CREATE TABLE t (e scalars.email UNIQUE)`);
+    await pg.query("INSERT INTO t VALUES ('ana@example.com')");
+    for (const v of ["Ana@example.com", "ana@Example.com", "ana@example.Com", "ana@example.coM"]) {
+        await assert.rejects(pg.query("INSERT INTO t VALUES ($1)", [v]), { code: "23514" }, v);
+    }
+    await pg.close();
+});
+
 /** A session that reads '\.' as "." and puts a schema shadowing char_length, !~ and family before pg_catalog. */
 const HOSTILE = `
     SET standard_conforming_strings = off;

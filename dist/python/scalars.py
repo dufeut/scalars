@@ -1763,21 +1763,21 @@ email: Final[Scalar[str]] = Scalar(
     label="Email address",
     hint="Like name@example.com",
     error="That email looks wrong. Try user@example.com.",
-    details="An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Whether a mail server delivers to a non-ASCII address is its own matter.",
+    details="An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Always lowercase, so one address is one text and a plain unique index is enough. Whether a mail server delivers to a non-ASCII address is its own matter.",
     level="core",
     primitive="string",
     aliases=("email_address", "mail"),
-    examples={"valid": ("user@example.com", "first.last+tag@sub.example.co.uk", "用户@例子.广告"), "invalid": ("user@", "user example.com")},
+    examples={"valid": ("user@example.com", "first.last+tag@sub.example.co.uk", "用户@例子.广告"), "invalid": ("user@", "user example.com", "Ana@example.com")},
     kind="text",
-    steps=("trim",),
-    pattern="^[^@\\x09-\\x0D\\x20]+@[^@\\x09-\\x0D\\x20][^.@\\x09-\\x0D\\x20]*\\.[^@\\x09-\\x0D\\x20]+$",
+    steps=("trim", "lowercase"),
+    pattern="^[^@A-Z\\x09-\\x0D\\x20]+@[^@A-Z\\x09-\\x0D\\x20][^.@A-Z\\x09-\\x0D\\x20]*\\.[^@A-Z\\x09-\\x0D\\x20]+$",
     min_len=5,
 )
 """Email address
 
 Like name@example.com
 
-An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Whether a mail server delivers to a non-ASCII address is its own matter."""
+An email address, ASCII or international (RFC 6531, like 用户@例子.广告): login and contact fields. Always lowercase, so one address is one text and a plain unique index is enough. Whether a mail server delivers to a non-ASCII address is its own matter."""
 
 enum: Final[Scalar[str]] = Scalar(
     name="enum",

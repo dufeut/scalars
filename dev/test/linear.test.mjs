@@ -67,12 +67,12 @@ test("every valid example fits its derived lengths", () => {
     }
 });
 
-test("the email rewrite accepts exactly what the old pattern did", () => {
+test("the email rewrite accepts what the old pattern did, except A to Z", () => {
     const [before, after] = [new RegExp(OLD_EMAIL, "u"), new RegExp(types.email.pattern, "u")];
     let words = [""];
-    for (let len = 0; len <= 8; len++) {
-        for (const s of words) assert.equal(after.test(s), before.test(s), JSON.stringify(s));
-        words = words.flatMap((s) => ["a", ".", "@", " "].map((c) => s + c));
+    for (let len = 0; len <= 7; len++) {
+        for (const s of words) assert.equal(after.test(s), before.test(s) && !s.includes("A"), JSON.stringify(s));
+        words = words.flatMap((s) => ["a", "A", ".", "@", " "].map((c) => s + c));
     }
 });
 

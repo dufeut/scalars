@@ -91,3 +91,11 @@ test("json schema strips extras", () => {
     assert.equal(js.description, "a-b");
     assert.deepEqual(js.examples, ["a-b"]);
 });
+
+test("a form takes an email as people type it, before normalize", () => {
+    const { email } = resolve(loadSources(path.join(here, "../../src")));
+    const typed = new RegExp(`^(?:${email.html.attrs.pattern})$`, "v");
+    for (const s of ["Ana@X.io", "ana@x.io", "用户@例子.广告"]) assert.ok(typed.test(s), s);
+    assert.ok(!typed.test("ana@x"));
+    assert.ok(!("typed_pattern" in email.html), "source only");
+});

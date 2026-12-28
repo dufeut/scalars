@@ -123,7 +123,7 @@ duration:
 timezone:
   note: No native zone type; store the IANA name and validate against pg_timezone_names.
 email:
-  note: The citext extension gives case-insensitive comparison without a lower() index.
+  note: Always lowercase, so a plain unique index is enough; no citext or lower() index.
 ipv4:
   type: inet
   domain_check: family(VALUE) = 4 AND masklen(VALUE) = 32

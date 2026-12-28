@@ -18,7 +18,7 @@ test("cleans messy input", () => {
     assert.equal(normalize(types.country, " us "), "US");
     assert.equal(normalize(types.isbn, "978-0-306-40615-7"), "9780306406157");
     assert.equal(normalize(types.color, "#1A2B3C"), "#1a2b3c");
-    assert.equal(normalize(types.email, "  user@example.com\n"), "user@example.com");
+    assert.equal(normalize(types.email, "  User@Example.com\n"), "user@example.com");
 });
 
 test("trim is exactly Unicode White_Space", () => {
