@@ -108,13 +108,14 @@ const PATTERN_INPUTS = new Set(["text", "tel", "search", "password"]);
 
 /** Adds generated keys to a resolved type's target blocks (mutates and returns t). */
 export function applyGenerated(t) {
-    if (t.pattern) {
-        const problems = patternProblems(t.pattern);
-        if (problems.length) throw new Error(`Type "${t.name}" pattern is not portable: ${problems.join("; ")}`);
-        const slow = linearProblems(t.pattern);
-        if (slow.length) throw new Error(`Type "${t.name}" pattern is not linear: ${slow.join("; ")}`);
-    }
     const h = t.html;
+    for (const [key, pattern] of [["pattern", t.pattern], ["typed_pattern", h?.typed_pattern]]) {
+        if (!pattern) continue;
+        const problems = patternProblems(pattern);
+        if (problems.length) throw new Error(`Type "${t.name}" ${key} is not portable: ${problems.join("; ")}`);
+        const slow = linearProblems(pattern);
+        if (slow.length) throw new Error(`Type "${t.name}" ${key} is not linear: ${slow.join("; ")}`);
+    }
     if (h?.element === "input" && h.attrs?.type !== "file") {
         if (t.minLength !== undefined) h.attrs = { ...h.attrs, minlength: String(t.minLength) };
         if (t.maxLength !== undefined) h.attrs = { ...h.attrs, maxlength: String(t.maxLength) };

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import { PGlite } from "@electric-sql/pglite";
 import { loadSources, resolve } from "../lib/resolve.mjs";
-import { groupSchema, sqlString, toJsonSchema } from "../lib/derive.mjs";
+import { groupSchema, htmlPattern, sqlString, toJsonSchema } from "../lib/derive.mjs";
 import { pgLiteral } from "./helpers/pg.mjs";
 import { build } from "../build.mjs";
 import { CHECKS, validate as refValidate } from "../lib/reference.mjs";
@@ -105,8 +105,9 @@ for (const t of Object.values(types)) {
         }
         for (const v of ex.invalid ?? []) {
             assert.equal(validate(v), false, `JSON accepts invalid ${JSON.stringify(v)}`);
-            // A form may take what normalize then makes valid (an email with capitals), nothing else.
-            if (html && typeof v === "string" && !refValidate(distT, v).ok) assert.equal(html.test(v), false, `HTML pattern accepts invalid ${JSON.stringify(v)}`);
+            // Only a form with its own typed_pattern may take an invalid value, and only one that normalize makes valid.
+            const typed = htmlRe && t.html.attrs.pattern !== htmlPattern(t.pattern) && refValidate(distT, v).ok;
+            if (html && !typed && typeof v === "string") assert.equal(html.test(v), false, `HTML pattern accepts invalid ${JSON.stringify(v)}`);
         }
         for (const v of ex.check_invalid ?? []) {
             // Passes every pattern-only layer; only the check (in the reference and the languages) rejects it.

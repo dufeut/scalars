@@ -99,3 +99,10 @@ test("a form takes an email as people type it, before normalize", () => {
     assert.ok(!typed.test("ana@x"));
     assert.ok(!("typed_pattern" in email.html), "source only");
 });
+
+test("a typed_pattern must be portable and linear, like a type's own pattern", () => {
+    const type = (typed_pattern) => ({ name: "t", pattern: "^[a-z]+$", html: { element: "input", attrs: { type: "text" }, typed_pattern }, postgres: { type: "text" } });
+    assert.throws(() => applyGenerated(type("^([^@]+)+@x$")), /typed_pattern is not linear/);
+    assert.throws(() => applyGenerated(type("^\\w+$")), /typed_pattern is not portable/);
+    assert.equal(applyGenerated(type("^[a-zA-Z]+$")).html.attrs.pattern, "[a-zA-Z]+");
+});
