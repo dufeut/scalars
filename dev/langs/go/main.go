@@ -73,6 +73,7 @@ type Cases struct {
 			Ok       bool     `json:"ok"`
 			All      []string `json:"all"`
 			Fields   any      `json:"fields"`
+			Kinds    any      `json:"kinds"`
 			Problems any      `json:"problems"`
 		} `json:"load"`
 		Validate []struct {
@@ -225,6 +226,16 @@ func scalarExamples(list []any) []any {
 		if !hasObject(v) {
 			out = append(out, v)
 		}
+	}
+	return out
+}
+
+// kindsOf is each model's Kind by its full name.
+func kindsOf(set *scalars.ModelSet) map[string]any {
+	out := map[string]any{}
+	for _, name := range set.All() {
+		m, _ := set.Get(name)
+		out[name] = string(m.Kind())
 	}
 	return out
 }
@@ -669,6 +680,8 @@ func checkModels(cases *Cases) (float64, string) {
 			fail("%s: loaded, want problems %s", what, canon(c.Problems))
 		} else if canon(set.All()) != canon(c.All) {
 			fail("%s: All %s, want %s", what, canon(set.All()), canon(c.All))
+		} else if got := kindsOf(set); c.Kinds != nil && canon(got) != canon(c.Kinds) {
+			fail("%s: kinds %s, want %s", what, canon(got), canon(c.Kinds))
 		} else if wanted, ok := c.Fields.(map[string]any); ok {
 			for name, want := range wanted {
 				m, _ := set.Get(name)

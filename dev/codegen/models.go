@@ -213,7 +213,7 @@ var (
 		types   map[string]*typeInfo // canonical name -> type
 		rules   map[string]*paramRule
 		errors  map[string]string // code -> template
-		idField *field            // every entity's implicit id field, shared by all of them
+		idField *field            // every table's implicit id field, shared by all of them
 	}
 )
 
@@ -298,7 +298,7 @@ const (
 )
 
 // field is a resolved field: a type and its settings, a model (by full name), an array of items, or a link (to
-// the full name of the entity it points at; its value is an id, checked by typ, the idType scalar).
+// the full name of the table it points at; its value is an id, checked by typ, the idType scalar).
 type field struct {
 	kind     fieldKind
 	nullable bool
@@ -390,6 +390,7 @@ type modelDef struct {
 	up       *modelDef
 	raw      any
 	domain   string
+	owner    *modelNode // the model it's written in
 	ref      refKind
 	refType  *typeInfo
 	refModel *modelNode
@@ -418,14 +419,13 @@ func (d *modelDef) path(extra ...segment) []segment {
 	return append(out, extra...)
 }
 
-// modelNode is a model during load. An entity can be linked to and has an id; a value can be embedded. A bad
-// valueKey is reported once and makes the model both, so embedding it or linking to it reports nothing more.
+// modelNode is a model during load. Its kind is "" once a bad kindKey is reported: that fits everywhere, so using
+// the model reports nothing more.
 type modelNode struct {
 	name   string
 	fields map[string]*modelDef
 	list   []*modelDef
-	entity bool
-	value  bool
+	kind   ModelKind
 	marks
 }
 
@@ -449,7 +449,7 @@ func (l *loader) report(segments []segment, code string, params map[string]any) 
 // names is step 1. A badly named entry is reported and its content isn't examined.
 func (l *loader) names(data map[string]any) {
 	for d, domain := range data {
-		if d == "$schema" {
+		if d == "$schema" || d == dbKey {
 			continue
 		}
 		if !isName(d) {
@@ -479,16 +479,20 @@ func (l *loader) names(data map[string]any) {
 				l.report([]segment{key(d), key(m)}, "not_object", nil)
 				continue
 			}
-			node := &modelNode{name: d + ":" + m, fields: make(map[string]*modelDef, len(fields)), entity: true}
+			node := &modelNode{name: d + ":" + m, fields: make(map[string]*modelDef, len(fields)), kind: KindTable}
 			l.nodes[node.name] = node
 			for f, raw := range fields {
-				if f == valueKey {
-					if raw == true {
-						node.entity = false
-						node.value = true
-					} else if raw != false {
+				if f == dbKey {
+					continue
+				}
+				if f == kindKey {
+					written, _ := raw.(string)
+					switch kind := ModelKind(written); kind {
+					case KindTable, KindEmbedded, KindVirtual:
+						node.kind = kind
+					default:
+						node.kind = ""
 						l.report([]segment{key(d), key(m), key(f)}, "bad_setting", nil)
-						node.value = true
 					}
 					continue
 				}
@@ -500,7 +504,7 @@ func (l *loader) names(data map[string]any) {
 					l.report([]segment{key(d), key(m), key(f)}, "reserved", nil)
 					continue
 				}
-				def := &modelDef{segments: []segment{key(d), key(m), key(f)}, raw: raw, domain: d}
+				def := &modelDef{segments: []segment{key(d), key(m), key(f)}, raw: raw, domain: d, owner: node}
 				node.fields[f] = def
 				node.list = append(node.list, def)
 				l.defs = append(l.defs, def)
@@ -606,7 +610,7 @@ func (l *loader) successor(f *frame) vertex {
 				return v.refField
 			}
 			if step == 1 && l.takesItems(v) {
-				v.items = &modelDef{raw: v.raw.(map[string]any)["items"], domain: v.domain, up: v}
+				v.items = &modelDef{raw: v.raw.(map[string]any)["items"], domain: v.domain, owner: v.owner, up: v}
 				l.parse(v.items)
 				return v.items
 			}
@@ -734,13 +738,24 @@ func (l *loader) resolve(v *modelDef) {
 	to, many, one := base.to, base.many, base.one
 	failed := false
 	before := len(l.problems)
-	// Only a value can be embedded (DDD's aggregate rule). A copy of an embedding field was checked at its source.
-	if v.ref == refModel && !v.refModel.value {
-		l.report(v.path(), "not_value", nil)
+	// What this field uses directly: the model it embeds, or the one whose field it copies. What a copy embeds was
+	// checked at its source, and a chain of copies out of a virtual model fails where it leaves it.
+	var used ModelKind
+	switch v.ref {
+	case refModel:
+		used = v.refModel.kind
+	case refField:
+		used = v.refField.owner.kind
+	}
+	if used == KindVirtual && (v.owner.kind == KindTable || v.owner.kind == KindEmbedded) {
+		l.report(v.path(), "virtual_stored", nil)
+	} else if v.ref == refModel && used == KindTable {
+		// Only an embedded model goes inside another (DDD's aggregate rule), or a virtual one inside a virtual one.
+		l.report(v.path(), "not_embedded", nil)
 	}
 	for k := range written {
 		switch {
-		case k == "type":
+		case k == "type" || (k == dbKey && v.up == nil):
 		case k == "nullable":
 			if value, ok := l.checkSetting(nil, v, k); ok {
 				nullable = value.(bool)
@@ -845,8 +860,8 @@ func (l *loader) resolve(v *modelDef) {
 	}
 }
 
-// linkTarget is the full name of the entity v's written `to` names, resolved in the domain where it's written,
-// or false once reported. A field part is not_entity whether or not that field exists.
+// linkTarget is the full name of the table v's written `to` names, resolved in the domain where it's written,
+// or false once reported. A field part is not_table whether or not that field exists.
 func (l *loader) linkTarget(v *modelDef) (string, bool) {
 	code := "bad_setting"
 	if s, isText := v.raw.(map[string]any)["to"].(string); isText {
@@ -858,12 +873,12 @@ func (l *loader) linkTarget(v *modelDef) (string, bool) {
 			}
 			home += ":" + name
 			target := l.nodes[home]
-			if fieldName == "" && target != nil && target.entity {
+			if fieldName == "" && target != nil && (target.kind == KindTable || target.kind == "") {
 				return home, true
 			}
 			_, isType := catalogue.types[name]
 			if fieldName != "" || target != nil || (domain == "" && isType) {
-				code = "not_entity"
+				code = "not_table"
 			}
 		}
 	}
@@ -1005,6 +1020,7 @@ type entry struct {
 // Models builds one; a zero Model is not usable.
 type Model struct {
 	name    string
+	kind    ModelKind
 	fields  map[string]*field
 	entries []entry // built once, not per payload
 }
@@ -1012,7 +1028,10 @@ type Model struct {
 // Name is the model's full "domain:model" name.
 func (m *Model) Name() string { return m.name }
 
-// Fields gives every field by name, resolved. An entity's implicit id is one of them; an embedded model is named,
+// Kind is what the model is for: KindTable, KindEmbedded or KindVirtual.
+func (m *Model) Kind() ModelKind { return m.kind }
+
+// Fields gives every field by name, resolved. A table's implicit id is one of them; an embedded model is named,
 // not expanded. The map and all it holds are copies: changing them changes nothing in the model.
 func (m *Model) Fields() map[string]Field {
 	out := make(map[string]Field, len(m.entries))
@@ -1057,9 +1076,9 @@ func Models(data any) (*ModelSet, error) {
 	}
 	set := &ModelSet{all: make([]string, 0, len(l.nodes)), byName: make(map[string]*Model, len(l.nodes))}
 	for name, node := range l.nodes {
-		m := &Model{name: name, fields: make(map[string]*field, len(node.list)+1), entries: make([]entry, 0, len(node.list)+1)}
-		// An entity's implicit id: a uuid v7, missing or nil until the record is saved.
-		if node.entity {
+		m := &Model{name: name, kind: node.kind, fields: make(map[string]*field, len(node.list)+1), entries: make([]entry, 0, len(node.list)+1)}
+		// A table's implicit id: a uuid v7, missing or nil until the record is saved.
+		if node.kind == KindTable {
 			m.fields[idField] = catalogue.idField
 			m.entries = append(m.entries, entry{idField, catalogue.idField})
 		}

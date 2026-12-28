@@ -119,8 +119,8 @@ function tables(meta) {
     const rules = Object.entries(paramRules(meta)).map(([name, r]) =>
         `    ParamRule {\n        name: ${str(name)},\n        kind: ${str(r.kind)},\n        minimum: ${opt(r.minimum)},\n        maximum: ${opt(r.maximum)},\n        min_items: ${opt(r.minItems)},\n        max_item_bytes: ${opt(r.maxItemBytes)},\n    },\n`);
     const errors = Object.entries(meta.errors).map(([code, text]) => {
-        const one = `    (${str(code)}, ${str(text)})`; // rustfmt breaks a tuple wider than 60
-        return one.length - 4 <= 60 ? `${one},\n` : `    (\n        ${str(code)},\n        ${str(text)},\n    ),\n`;
+        const one = `    (${str(code)}, ${str(text)})`; // rustfmt breaks a tuple wider than 60 inside its parentheses
+        return one.length - 6 <= 60 ? `${one},\n` : `    (\n        ${str(code)},\n        ${str(text)},\n    ),\n`;
     });
     const reasons = Object.entries(meta.reasons);
     return `/// Why a value failed ($meta.reasons): the first rule the single pass trips, in this order.

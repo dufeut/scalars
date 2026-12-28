@@ -339,7 +339,7 @@ enum FieldKind {
     Model(usize),
     /// An array of the field with this index in the Arena.
     Array(usize),
-    /// A link to the entity with this full name: its value is an id (a list of ids when `many`), checked as the
+    /// A link to the table with this full name: its value is an id (a list of ids when `many`), checked as the
     /// Arena's `id_type`.
     Link { to: String, many: bool, one: bool },
 }
@@ -385,12 +385,13 @@ impl Resolved {
 #[derive(Debug)]
 struct Body {
     name: String,
+    kind: ModelKind,
     fields: HashMap<String, usize>,
     entries: Vec<(String, usize)>,
 }
 
 /// What every Model of one load shares: the resolved fields and the models, each found by index, and the type
-/// of an id (an entity's own, and a link's value).
+/// of an id (a table's own, and a link's value).
 #[derive(Debug)]
 struct Arena {
     fields: Vec<Resolved>,
@@ -493,7 +494,7 @@ pub fn models(data: &Value) -> Result<Models, ModelsError> {
             problems: sorted(l.problems),
         });
     }
-    // Every entity's implicit id comes first: a uuid v7, missing or null until the record is saved.
+    // Every table's implicit id comes first: a uuid v7, missing or null until the record is saved.
     let id_kind = lookup(ID_TYPE).expect("the id type is in the catalogue");
     let id_type = (id_kind, meta_of(id_kind));
     let id = l.fields.len();
@@ -515,14 +516,15 @@ pub fn models(data: &Value) -> Result<Models, ModelsError> {
                     l.defs[d].field.expect("a loaded field resolved"),
                 )
             });
-            let entries: Vec<(String, usize)> = n
-                .entity
+            let kind = n.kind.expect("a loaded model has a kind");
+            let entries: Vec<(String, usize)> = (kind == ModelKind::Table)
                 .then(|| (ID_FIELD.to_owned(), id))
                 .into_iter()
                 .chain(own)
                 .collect();
             Body {
                 name: n.name.clone(),
+                kind,
                 fields: entries.iter().cloned().collect(),
                 entries,
             }
@@ -580,6 +582,7 @@ struct Def<'a> {
     up: Option<usize>,
     raw: &'a Value,
     domain: &'a str,
+    owner: usize, // the Node it's written in
     reference: Ref,
     items: Option<usize>,
     field: Option<usize>,
@@ -590,12 +593,19 @@ struct Def<'a> {
 }
 
 impl<'a> Def<'a> {
-    fn new(at: [&'a str; 3], up: Option<usize>, raw: &'a Value, domain: &'a str) -> Def<'a> {
+    fn new(
+        at: [&'a str; 3],
+        up: Option<usize>,
+        raw: &'a Value,
+        domain: &'a str,
+        owner: usize,
+    ) -> Def<'a> {
         Def {
             at,
             up,
             raw,
             domain,
+            owner,
             reference: Ref::None,
             items: None,
             field: None,
@@ -607,14 +617,13 @@ impl<'a> Def<'a> {
     }
 }
 
-/// A model during load. An entity can be linked to and has an id; a value can be embedded. A bad VALUE_KEY is
-/// reported once and makes the model both, so embedding it or linking to it reports nothing more.
+/// A model during load. Its kind is None once a bad KIND_KEY is reported: that fits everywhere, so using the model
+/// reports nothing more.
 struct Node<'a> {
     name: String,
     fields: HashMap<&'a str, usize>,
     list: Vec<usize>,
-    entity: bool,
-    value: bool,
+    kind: Option<ModelKind>,
     marks: Marks,
 }
 
@@ -689,7 +698,7 @@ impl<'a> Loader<'a> {
     /// Step 1. A badly named entry is reported and its content isn't examined.
     fn names(&mut self, data: &'a Map<String, Value>) {
         for (d, domain) in data {
-            if d == "$schema" {
+            if d == "$schema" || d == DB_KEY {
                 continue;
             }
             if !is_name(d) {
@@ -721,26 +730,18 @@ impl<'a> Loader<'a> {
                     name: format!("{d}:{m}"),
                     fields: HashMap::with_capacity(fields.len()),
                     list: Vec::with_capacity(fields.len()),
-                    entity: true,
-                    value: false,
+                    kind: Some(ModelKind::Table),
                     marks: Marks::default(),
                 };
                 for (f, raw) in fields {
-                    if f == VALUE_KEY {
-                        match raw.as_bool() {
-                            Some(true) => {
-                                node.entity = false;
-                                node.value = true;
-                            }
-                            Some(false) => {}
-                            None => {
-                                self.report(
-                                    vec![key(d), key(m), key(f)],
-                                    "bad_setting",
-                                    Map::new(),
-                                );
-                                node.value = true;
-                            }
+                    if f == DB_KEY {
+                        continue;
+                    }
+                    if f == KIND_KEY {
+                        node.kind = raw.as_str().and_then(ModelKind::from_name);
+                        if node.kind.is_none() {
+                            let at = vec![key(d), key(m), key(f)];
+                            self.report(at, "bad_setting", Map::new());
                         }
                         continue;
                     }
@@ -758,6 +759,7 @@ impl<'a> Loader<'a> {
                         None,
                         raw,
                         d.as_str(),
+                        self.nodes.len(),
                     ));
                     node.fields.insert(f.as_str(), def);
                     node.list.push(def);
@@ -846,10 +848,12 @@ impl<'a> Loader<'a> {
                         }
                     }
                     if step == 1 && self.takes_items(v) {
-                        let (raw, domain) = (self.defs[v].raw, self.defs[v].domain);
+                        let Def {
+                            raw, domain, owner, ..
+                        } = self.defs[v];
                         let items = self.defs.len();
                         self.defs
-                            .push(Def::new([""; 3], Some(v), &raw["items"], domain));
+                            .push(Def::new([""; 3], Some(v), &raw["items"], domain, owner));
                         self.defs[v].items = Some(items);
                         self.parse(items);
                         return Some(Vertex::Def(items));
@@ -1013,13 +1017,25 @@ impl<'a> Loader<'a> {
         let (mut to, mut many, mut one) = base_link;
         let mut failed = false;
         let before = self.problems.len();
-        // Only a value can be embedded (DDD's aggregate rule). A copy of an embedding field was checked at its source.
-        if matches!(reference, Ref::Model(n) if !self.nodes[n].value) {
-            self.report(self.path(v, &[]), "not_value", Map::new());
+        // What this field uses directly: the model it embeds, or the one whose field it copies. What a copy embeds
+        // was checked at its source, and a chain of copies out of a virtual model fails where it leaves it.
+        let used = match reference {
+            Ref::Model(n) => self.nodes[n].kind,
+            Ref::Field(t) => self.nodes[self.defs[t].owner].kind,
+            _ => None,
+        };
+        let owner = self.nodes[self.defs[v].owner].kind;
+        let stored = matches!(owner, Some(ModelKind::Table | ModelKind::Embedded));
+        if stored && used == Some(ModelKind::Virtual) {
+            self.report(self.path(v, &[]), "virtual_stored", Map::new());
+        } else if matches!(reference, Ref::Model(_)) && used == Some(ModelKind::Table) {
+            // Only an embedded model goes inside another (DDD's aggregate rule), or a virtual one inside a virtual one.
+            self.report(self.path(v, &[]), "not_embedded", Map::new());
         }
+        let top = self.defs[v].up.is_none();
         for k in written.keys() {
             let k = k.as_str();
-            if k == "type" {
+            if k == "type" || (k == DB_KEY && top) {
                 continue;
             }
             if k == "nullable" {
@@ -1129,8 +1145,8 @@ impl<'a> Loader<'a> {
         };
     }
 
-    /// The full name of the entity the def's written `to` names, resolved in the domain where it's written, or
-    /// None once reported. A field part is `not_entity` whether or not that field exists.
+    /// The full name of the table the def's written `to` names, resolved in the domain where it's written, or
+    /// None once reported. A field part is `not_table` whether or not that field exists.
     fn link_target(&mut self, v: usize) -> Option<String> {
         let d = &self.defs[v];
         let code = match d.raw["to"].as_str() {
@@ -1140,12 +1156,13 @@ impl<'a> Loader<'a> {
                 Some((domain, name, field)) => {
                     let home = format!("{}:{name}", domain.unwrap_or(d.domain));
                     let target = self.by_name.get(&home).copied();
-                    if field.is_none() && target.is_some_and(|n| self.nodes[n].entity) {
+                    let kind = target.map(|n| self.nodes[n].kind);
+                    if field.is_none() && matches!(kind, Some(Some(ModelKind::Table) | None)) {
                         return Some(home);
                     }
                     let is_type = domain.is_none() && lookup(name).is_some();
                     if field.is_some() || target.is_some() || is_type {
-                        "not_entity"
+                        "not_table"
                     } else {
                         "unresolved"
                     }
@@ -1313,7 +1330,12 @@ impl Model {
         &self.name
     }
 
-    /// Every field by name, resolved, in name order. An entity's implicit `id` is one of them; an embedded model is
+    /// What the model is for: a table, embedded or virtual.
+    pub fn kind(&self) -> ModelKind {
+        self.arena.models[self.index].kind
+    }
+
+    /// Every field by name, resolved, in name order. A table's implicit `id` is one of them; an embedded model is
     /// named, not expanded.
     pub fn fields(&self) -> BTreeMap<String, Field> {
         self.arena.models[self.index]
