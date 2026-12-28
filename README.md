@@ -11,7 +11,7 @@ Download one file into your project and use it. There's no package to install.
 **Python** (3.10 or newer, no dependencies)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/python/scalars.py
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/python/scalars.py
 ```
 
 ```python
@@ -29,7 +29,7 @@ except scalars.ScalarError as e:
 **TypeScript** (5.6 or newer, or Node 22.18 or newer; no dependencies)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/ts/scalars.ts
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/ts/scalars.ts
 ```
 
 ```ts
@@ -47,7 +47,7 @@ try {
 **JavaScript** (any browser, or Node 22 or newer; no dependencies, no build step): the same module, compiled from `scalars.ts`
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/ts/scalars.js
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/ts/scalars.js
 ```
 
 ```js
@@ -57,14 +57,14 @@ import { scalars } from "./scalars.js";
 To load it at runtime instead, import it from jsDelivr, which serves it as JavaScript. raw.githubusercontent.com serves `text/plain`, which browsers refuse as a module.
 
 ```js
-const { scalars } = await import("https://cdn.jsdelivr.net/gh/dufeut/scalars@v0.11.0/dist/ts/scalars.js");
+const { scalars } = await import("https://cdn.jsdelivr.net/gh/dufeut/scalars@v0.12.0/dist/ts/scalars.js");
 ```
 
 **Go** (1.21 or newer, needs `golang.org/x/text`)
 
 ```sh
-curl --create-dirs -o scalars/go.mod     https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/go/go.mod
-curl --create-dirs -o scalars/scalars.go https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/go/scalars.go
+curl --create-dirs -o scalars/go.mod     https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/go/go.mod
+curl --create-dirs -o scalars/scalars.go https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/go/scalars.go
 go mod edit -require=scalars@v0.0.0 -replace=scalars=./scalars
 go mod tidy
 ```
@@ -80,7 +80,7 @@ _, err := scalars.Phone.Validate("4155552671")  // err.Error() is the type's err
 **Rust** (1.80 or newer, needs the `regex` and `serde_json` crates)
 
 ```sh
-curl -o src/scalars.rs https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/rust/scalars.rs
+curl -o src/scalars.rs https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/rust/scalars.rs
 cargo add regex serde_json
 ```
 
@@ -95,7 +95,7 @@ let err = scalars::PHONE.validate("4155552671"); // Err(ScalarError): displays t
 **Postgres** (16 or newer, plain SQL, no extensions, so it runs on managed hosts too)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.11.0/dist/postgres/scalars.sql
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/postgres/scalars.sql
 psql -v ON_ERROR_STOP=1 -1 -f scalars.sql  # creates the scalars schema in one transaction; run it again to upgrade
 ```
 
@@ -129,7 +129,7 @@ To translate a single value's error, key your catalogue by the type's name and t
 
 A form or request body has several fields, some with settings (`length`, `values`), some nested. Write them once as data, then check a payload against a model. Same file, same rules, same errors in all four languages.
 
-Always three levels: domain → model → field. A field is a type name, a value model to embed, or `{ "type": …, ...settings }`, which includes a link to another entity (`{ "type": "link", "to": "auth:user" }`).
+Always three levels: domain → model → field. A field is a type name, an embedded model, or `{ "type": …, ...settings }`, which includes a link to another model (`{ "type": "link", "to": "auth:user" }`).
 
 ```json
 {
@@ -138,7 +138,7 @@ Always three levels: domain → model → field. A field is a type name, a value
   },
   "billing": {
     "address": {
-      "$value": true,
+      "$kind": "embedded",
       "street": { "type": "string", "length": 200 },
       "country": "country"
     },
@@ -150,7 +150,7 @@ Always three levels: domain → model → field. A field is a type name, a value
   },
   "shop": {
     "tag": { "name": "string" },
-    "line_item": { "$value": true, "sku": "gtin", "qty": "int32" },
+    "line_item": { "$kind": "embedded", "sku": "gtin", "qty": "int32" },
     "order": {
       "customer": { "type": "link", "to": "auth:user" },
       "bill_to": "billing:address",
@@ -211,6 +211,7 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 | Load a file            | `scalars.models(data)` | `scalars.models(data)` | `scalars.Models(data)` | `scalars::models(&data)` |
 | Find a model           | `models.get(name)`     | `models.get(name)`     | `models.Get(name)`     | `models.get(name)`       |
 | Every model name       | `models.all`           | `models.all`           | `models.All()`         | `models.all()`           |
+| What kind it is        | `m.kind`               | `m.kind`               | `m.Kind()`             | `m.kind()`               |
 | What fields it has     | `m.fields()`           | `m.fields()`           | `m.Fields()`           | `m.fields()`             |
 | Clean up, then check   | `m.validate(p)`        | `m.validate(p)`        | `m.Validate(p)`        | `m.validate(&p)`         |
 | Just check             | `m.is_valid(p)`        | `m.isValid(p)`         | `m.IsValid(p)`         | `m.is_valid(&p)`         |
@@ -224,8 +225,8 @@ let clean = order.validate(&payload)?; // Err(ModelError), or the cleaned payloa
 - **Rust:** `cargo add regex serde_json`. Data and payloads are `serde_json::Value`.
 - **Python** returns a float for number-kind fields (`3` → `3.0`), as it does for single scalars.
 - Values of `object` and `any` fields come back as given, even inside a list: Python, TypeScript and Go return the input's own object, so the cleaned payload shares it with the payload you passed in. Rust returns a copy. Lists themselves are always new.
-- On success you get the cleaned payload: normalized values, only the declared keys, missing nullable keys as `null`. An entity's `id` is one of them: it comes back as `null` when missing, first where the language keeps key order (Python, TypeScript). A missing key and `null` are the same. A key the model doesn't declare is an error.
-- `patch` checks a partial update, as for an HTTP `PATCH` ([RFC 7396 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396), top level): only the keys sent are checked, and only they come back. A missing key is left alone, `null` clears the field (refused as `required` unless the field is `nullable`), and an unknown key is still an error. A key sent is checked whole: an embedded value (an address) or a list is replaced, never merged, since a value has no identity to edit in place. Merging the result into the stored record is the app's job, and so is checking the merged record with `validate` when a rule spans fields.
+- On success you get the cleaned payload: normalized values, only the declared keys, missing nullable keys as `null`. A table's `id` is one of them: it comes back as `null` when missing, first where the language keeps key order (Python, TypeScript). A missing key and `null` are the same. A key the model doesn't declare is an error.
+- `patch` checks a partial update, as for an HTTP `PATCH` ([RFC 7396 JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396), top level): only the keys sent are checked, and only they come back. A missing key is left alone, `null` clears the field (refused as `required` unless the field is `nullable`), and an unknown key is still an error. A key sent is checked whole: an embedded model (an address) or a list is replaced, never merged, since it has no identity to edit in place. Merging the result into the stored record is the app's job, and so is checking the merged record with `validate` when a rule spans fields.
 - Every bad field is reported, sorted by location. Limits: models nest at most 64 levels (models and `items` combined), and `get` takes the full `domain:model` name only.
 
 ### What a model holds
@@ -254,26 +255,55 @@ Python returns a `dict`, TypeScript a `Map`, Go a `map[string]Field` and Rust a 
 
 - The names keep each language's style, as `is_valid` / `isValid` / `IsValid` do (Go exports them all: `Settings`, `To`).
 - Fields come in name order, not the file's: Go's and Rust's parsed JSON don't keep it. (Go returns a map, which has none.)
-- An entity's implicit `id` is there, so a model without `id` is a value.
+- A table's implicit `id` is there.
 - An embedded model is named, not expanded: `get` it for its own fields.
 - The result is a copy. Changing it changes nothing in the model.
 
-### Entities, values and links
+### Kinds of models
 
-The split is domain-driven design's: an **entity** has an identity of its own (a user, an order), a **value** is defined only by its contents (an address, a line item). Values are embedded; another entity is reached by its id.
+`"$kind"` says what a model is for:
 
-- Every model is an entity unless it says `"$value": true` (the one `$` key a model may hold; `false` or left out means an entity). An entity has an implicit field `id`, a `uuid_v7`. A payload may leave it out or send `null` (a record not saved yet); when present it's checked like any `uuid_v7`. No model may declare a field named `id`.
-- Only a value can be embedded: as a field (`"bill_to": "billing:address"`), as `items`, or through a field it copies. Embedding an entity is refused when the file loads (`not_value`): link to it instead.
+| `$kind`                          | What it is                                                            | Has an `id` | Can be linked to | Can hold                             |
+| -------------------------------- | --------------------------------------------------------------------- | ----------- | ---------------- | ------------------------------------ |
+| `table` (the same without a kind) | Records with an identity of their own: a user, an order               | yes         | yes              | embedded models, links               |
+| `embedded`                       | Lives inside the models that hold it: an address, a line item         | no          | no               | embedded models, links               |
+| `virtual`                        | Only validates, never stored: a sign-up form, a search, a login       | no          | no               | embedded and virtual models, links   |
+
+(In domain-driven design's words, a table is an entity and an embedded model is a value.)
+
+A virtual model describes a payload that isn't a record. It can copy the rules of the fields it will end up in:
+
+```json
+{
+  "auth": {
+    "user": { "email": "email", "name": { "type": "string", "length": 80 } },
+    "sign_up": {
+      "$kind": "virtual",
+      "email": "user.email",
+      "name": "user.name",
+      "password": { "type": "string", "length": 200 },
+      "accepts_terms": "boolean"
+    }
+  }
+}
+```
+
+- A table has an implicit field `id`, a `uuid_v7`. A payload may leave it out or send `null` (a record not saved yet); when present it's checked like any `uuid_v7`. No model may declare a field named `id`.
+- A model goes inside another as a field (`"bill_to": "billing:address"`), as `items`, or through a field it copies. A table can't (`not_embedded`): link to it instead.
+- Nothing virtual reaches a stored model: a table or an embedded model that holds a virtual one, or copies a field of one, is refused (`virtual_stored`). Copy the other way, as the sign-up form does.
+
+### Links
+
 - A link is `{ "type": "link", "to": "auth:user", ...settings }`. Its value is the target's id, checked and cleaned exactly like a `uuid_v7` field, except that anything not a string (the record itself, say) is `not_id`.
 
 | Setting         | Meaning                                                                    | Checked by `validate`                                           |
 | --------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `to` (required) | The entity it points at, `[domain:]model`, found where the link is written | —                                                               |
+| `to` (required) | The table it points at, `[domain:]model`, found where the link is written  | —                                                               |
 | `many`          | `true`: many-to-many. The value is a list of ids                           | each entry a `uuid_v7`, never `null`; no id twice (`duplicate`) |
 | `one`           | `true`: one-to-one. At most one record links to each target                | no: that spans records                                          |
 | `nullable`      | The link (or the whole list) may be missing or `null`                      | yes                                                             |
 
-With neither `many` nor `one`, a link is many-to-one: each order has one customer, a customer has many orders. `many` and `one` together are refused. Only the side holding the id declares the link; the reverse (a user's orders) is for whatever reads the file to derive. A many-to-many whose pairing has data of its own is an entity with two links: `"post_tag": { "post": { "type": "link", "to": "post" }, "tag": { "type": "link", "to": "tag" }, "added_at": "date_time" }`. A link holds an id, not the target's contents, so links never make a cycle and add no nesting level: `"parent": { "type": "link", "to": "category", "nullable": true }` inside `category` is fine. A list of links is `many: true`, never an `array` of links.
+With neither `many` nor `one`, a link is many-to-one: each order has one customer, a customer has many orders. `many` and `one` together are refused. Only the side holding the id declares the link; the reverse (a user's orders) is for whatever reads the file to derive. A many-to-many whose pairing has data of its own is a table with two links: `"post_tag": { "post": { "type": "link", "to": "post" }, "tag": { "type": "link", "to": "tag" }, "added_at": "date_time" }`. A link holds an id, not the target's contents, so links never make a cycle and add no nesting level: `"parent": { "type": "link", "to": "category", "nullable": true }` inside `category` is fine. A list of links is `many: true`, never an `array` of links.
 
 `validate` checks an id's shape, never that the record exists: that needs the database. `link` is a word of the models file, not a type (`scalars.get("link")` finds nothing), so no model may be named `link`.
 
@@ -288,6 +318,10 @@ With neither `many` nor `one`, a link is many-to-one: each order has one custome
 
 Settings written next to a reference override the copied ones: `{ "type": "billing:invoice.note", "nullable": false }`. A copied link keeps the target it names where it's written, and takes `to`, `many` and `one` overrides like any setting: `{ "type": "shop:order.customer", "nullable": true }`. Names are lowercase snake_case. A model can't share a name with a type, and cycles are refused. A top-level `"$schema"` key is ignored, so an editor can check the file against [`schema/models.schema.json`](schema/models.schema.json).
 
+### Settings for storage: `$db`
+
+A top-level `"$db"`, one on a model and one on a field written as an object are for whatever stores the models: unique fields, indexes, defaults. scalars skips them, whatever they hold: they aren't checked, change nothing in `validate`, and `fields()` doesn't show them. Every other `$` name is refused, and so is `$db` under `items` or directly in a domain.
+
 ### Settings
 
 `validate` rejects what the matching Postgres column would refuse, no more.
@@ -299,7 +333,7 @@ Settings written next to a reference override the copied ones: `{ "type": "billi
 | `precision`, `scale` | Fits Postgres `numeric(p, s)`: extra fraction digits are fine (Postgres rounds), too many integer digits are not. The value comes back unchanged. |
 | `nullable`           | `null` or a missing key is accepted only when `true`.                                                                                             |
 | `items`              | On `array`: a field definition for each entry (required).                                                                                         |
-| `to`, `many`, `one`  | On `link`: see [Entities, values and links](#entities-values-and-links).                                                                          |
+| `to`, `many`, `one`  | On `link`: see [Links](#links).                                                                                                                   |
 | `fractional_seconds` | Accepted, not checked: Postgres rounds and never refuses.                                                                                         |
 
 Loading the file refuses:
@@ -327,7 +361,7 @@ Each problem is `{ pointer, code, params, message }`: an RFC 6901 JSON Pointer i
 
 A field whose value fails its type reports the reason `validate` gives as its code: `wrong_kind`, `malformed`, `too_short`, `pattern`, `out_of_range`, `check` or `not_in_list` (the list and its order are `$meta.reasons`). The message rule is one: a code with a template in `$meta.errors` uses it, any other uses the type's `error`. So `too_long` reads `At most {max} characters.` whether the limit is the type's own (`char` given `"ab"`: `max` 1) or the field's `length`. Every problem on a type field carries `params.type`.
 
-A bad models file raises `ModelsError` with the same shape, pointing into the file (`/billing/invoice/total/precision`). Its codes are `not_object`, `bad_name`, `type_name` (a model named like a type), `reserved` (a field named `id`, a model named `link`), `unresolved`, `alias`, `unknown_setting`, `bad_setting`, `missing_setting`, `conflicting_setting` (`many` with `one`), `misplaced` (a link under `items`), `not_value` (an embedded entity), `not_entity` (a link to a value, a type or a field) and `cycle`, plus `too_deep` for nesting past 64 levels. All the templates are in `$meta.errors` in `dist/scalars.json`.
+A bad models file raises `ModelsError` with the same shape, pointing into the file (`/billing/invoice/total/precision`). Its codes are `not_object`, `bad_name`, `type_name` (a model named like a type), `reserved` (a field named `id`, a model named `link`), `unresolved`, `alias`, `unknown_setting`, `bad_setting`, `missing_setting`, `conflicting_setting` (`many` with `one`), `misplaced` (a link under `items`), `not_embedded` (a table inside another model), `not_table` (a link to anything but a table), `virtual_stored` (a stored model using a virtual one) and `cycle`, plus `too_deep` for nesting past 64 levels. All the templates are in `$meta.errors` in `dist/scalars.json`.
 
 **Translating:** key a catalogue by `code` and fill in the `{params}`; for a code with no template, key by `params.type` (and the code, if you want a message per reason). That is the same key as a single value's `ScalarError`: `e.scalar.name` and `e.reason`. Problems drop into an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) response unchanged:
 
@@ -466,6 +500,7 @@ One type in `dist/scalars.json` (shortened):
   }
   ```
 
+- **An email is always lowercase.** `validate` turns `Ana@Example.com` into `ana@example.com`, so one address is one text and a plain unique index is enough. The rule itself refuses `A` to `Z`, in Postgres too; a form still takes them. Other capitals (`É`) are lowered by `normalize` but not refused.
 - **Postgres takes clean values.** Run `normalize` (or `validate`) in the app first: `scalars.iban_reason(' de89 3704 0044 0532 0130 00')` is `pattern`. The cleanup steps stay out of the database because Postgres's `lower()` and `upper()` depend on how the server was set up.
 - **Postgres's native types use its own parser.** `scalars.uuid`, `scalars.date`, `scalars.ipv4`, the integers and the other non-text column types are the native type plus only what it misses (a narrower range, the IP family, no `NaN` or `infinity`, the UUID version for `uuid_v7`). So a `scalars.uuid` column accepts `{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}` and stores it in Postgres's form; `scalars.is_uuid(text)` checks the exact text when you need it. Number functions take JSON number text; text a double can't hold, like `1e400` or `1e-400`, is `out_of_range` (a `float8` column refuses it too), where Python and TypeScript read those as infinity and 0.
 - **Postgres functions return NULL for NULL,** as Postgres functions do: `scalars.iban_reason(NULL)` is NULL, so `WHERE scalars.iban_reason(account) IS NOT NULL` lists the bad rows and leaves out the NULL ones.

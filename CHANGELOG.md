@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0 — 2026-12-28
+
+### Added
+- **Virtual models:** `"$kind": "virtual"` makes a model that only validates and is never stored, like a sign-up form. It has no `id`, may hold embedded and other virtual models, link to tables and copy any field. A table or an embedded model that holds one, or copies a field of one, is refused (`virtual_stored`).
+- **`$db` is allowed** on the file, on a model and on a field written as an object, for whatever stores the models. scalars skips it, whatever it holds. Before, it was refused.
+- **A model says its kind:** `kind` (`Kind()` in Go, `kind()` in Rust), one of `ModelKind`'s constants, which are plain strings in Python, TypeScript and Go.
+- `typed_pattern` in `src/targets/html.yaml`: what a person may type, where the type's own pattern is narrower. A form's `pattern` is made from it.
+
+### Changed (breaking)
+- **`"$kind"` replaces `"$value"`:** write `"$kind": "embedded"` where a model said `"$value": true`. A model without a kind is a `table`, which can also be written. `$value` is refused like any unknown name.
+- **An email is always lowercase.** `normalize` lowers it, and the rule refuses `A` to `Z`, in Postgres too. A form still takes capitals.
+- The load codes `not_value` and `not_entity` are now `not_embedded` and `not_table`, with new messages.
+
 ## 0.11.0 — 2026-12-27
 
 ### Added

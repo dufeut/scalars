@@ -8,8 +8,8 @@ it before changing anything.
 
 One definition per data type (`src/*.yaml`) built into `dist/`: `scalars.json`, JSON Schema/OpenAPI, HTML form
 attributes, and generated code for five languages (Go, Python, Rust, TypeScript, Postgres). Each language has the same
-`validate` / `is_valid` / `normalize` per type and the same models engine (domains → models → fields, entities, values
-and links). All languages must give the same answer for every input.
+`validate` / `is_valid` / `normalize` per type and the same models engine (domains → models → fields; tables,
+embedded and virtual models, and links). All languages must give the same answer for every input.
 
 ## Layout
 

@@ -332,7 +332,7 @@ export function loadModels(data, scalars) {
     }
 
     /**
-     * The full name of the entity v's written `to` names, resolved in the domain where it's written, or null
+     * The full name of the table v's written `to` names, resolved in the domain where it's written, or null
      * once reported. A field part is `not_table` whether or not that field exists.
      */
     function linkTarget(v) {
