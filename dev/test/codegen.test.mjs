@@ -212,7 +212,7 @@ test("common: lockedVersion reads what the runners pin, header knows each commen
 });
 
 test("models constants are emitted once, from the reference", async () => {
-    const { MAX_DEPTH, NAME, REF } = await import("../lib/models.mjs");
+    const { KINDS, MAX_DEPTH, NAME, REF } = await import("../lib/models.mjs");
     const { code } = build(root);
     const has = (file, text) => assert.ok(code[file].includes(text), `${file} lacks ${text}`);
     has("ts/scalars.ts", `const MAX_DEPTH = ${MAX_DEPTH};`);
@@ -224,8 +224,8 @@ test("models constants are emitted once, from the reference", async () => {
     has("go/scalars.go", `const maxDepth = ${MAX_DEPTH}\n`);
     has("rust/scalars.rs", `const MAX_DEPTH: usize = ${MAX_DEPTH};`);
     // The models keywords: TS and Rust by their reference name, Python with a leading `_`, Go in lower camel case.
-    const { ID_FIELD, ID_TYPE, LINK_KEYWORD, VALUE_KEY } = await import("../lib/models.mjs");
-    const keywords = { ID_FIELD, ID_TYPE, LINK_KEYWORD, VALUE_KEY };
+    const { DB_KEY, ID_FIELD, ID_TYPE, KIND_KEY, LINK_KEYWORD } = await import("../lib/models.mjs");
+    const keywords = { DB_KEY, ID_FIELD, ID_TYPE, KIND_KEY, LINK_KEYWORD };
     const camel = (name) => name.toLowerCase().replace(/_([a-z])/g, (_, c) => c.toUpperCase());
     for (const [name, value] of Object.entries(keywords)) {
         has("ts/scalars.ts", `const ${name} = ${JSON.stringify(value)};`);
@@ -234,7 +234,7 @@ test("models constants are emitted once, from the reference", async () => {
         has("rust/scalars.rs", `const ${name}: &str = ${JSON.stringify(value)};`);
     }
     // No hand-written engine spells a keyword: each reads the emitted constant.
-    const spelled = new RegExp(`["'](${Object.values(keywords).map((k) => k.replace("$", "\\$")).join("|")})["']`);
+    const spelled = new RegExp(`["'](${[...Object.values(keywords), ...KINDS].map((k) => k.replace("$", "\\$")).join("|")})["']`);
     for (const file of ["models.ts", "models.py", "models.go", "models.rs"]) {
         assert.doesNotMatch(common.readEngine(file), spelled, `${file} spells a models keyword`);
     }

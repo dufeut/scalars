@@ -8,13 +8,19 @@ export const NAME = /^[a-z][a-z0-9_]*$/;
 export const REF = /^(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$/;
 /** Nesting deeper than this, each model and each `items` one level, is refused at load: it bounds a payload's depth. */
 export const MAX_DEPTH = 64;
-/** Every entity's implicit field, and its type. No model may declare a field by this name. */
+/** Every table's implicit field, and its type. No model may declare a field by this name. */
 export const ID_FIELD = "id";
 export const ID_TYPE = "uuid_v7";
 /** The type of a link field. No model may take this name, so a field's `"type": "link"` always means a link. */
 export const LINK_KEYWORD = "link";
-/** The one `$` key a model may hold: `true` makes it a value, the only kind that can be embedded. */
-export const VALUE_KEY = "$value";
+/**
+ * The key for a model's kind, one of KINDS. A `table`, also without the key, has an id and can be linked to; an
+ * `embedded` model lives inside others; a `virtual` one is never stored, so only virtual models may use it.
+ */
+export const KIND_KEY = "$kind";
+export const KINDS = ["table", "embedded", "virtual"];
+/** Settings for whatever stores the models: allowed on the file, a model and a written field, and never read here. */
+export const DB_KEY = "$db";
 /** The settings a link takes besides `nullable`. Models-only, like `items`: not in `$meta.params`. */
 const LINK_SETTINGS = ["to", "many", "one"];
 /** A field's `values` array → its Set, built at load so validate looks a value up in O(1). */
@@ -119,8 +125,8 @@ export function loadModels(data, scalars) {
     const models = new Map(); // "domain:model" → model node
     const defs = []; // every written field, in file order
     // A written field holds its segments; an `items` def links to its parent instead of copying the path, which
-    // pathOf builds only for a problem, so a deep `items` chain stays linear.
-    const newDef = (segments, raw, domain, up = null) => ({ segments, up, raw, domain, ref: null, items: null, field: null, leaf: null, arrays: 0, failed: false });
+    // pathOf builds only for a problem, so a deep `items` chain stays linear. `owner` is the model it's written in.
+    const newDef = (segments, raw, domain, owner, up = null) => ({ segments, up, raw, domain, owner, ref: null, items: null, field: null, leaf: null, arrays: 0, failed: false });
     const pathOf = (def, ...extra) => {
         const tail = [];
         let n = def;
@@ -128,7 +134,7 @@ export function loadModels(data, scalars) {
         return [...n.segments, ...tail, ...extra];
     };
     for (const [d, domain] of Object.entries(data)) {
-        if (d === "$schema") continue;
+        if (d === "$schema" || d === DB_KEY) continue;
         if (!NAME.test(d)) { report([d], "bad_name"); continue; }
         if (!isObject(domain)) { report([d], "not_object"); continue; }
         for (const [m, fields] of Object.entries(domain)) {
@@ -136,19 +142,20 @@ export function loadModels(data, scalars) {
             if (m === LINK_KEYWORD) { report([d, m], "reserved"); continue; }
             if (Object.hasOwn(types, m)) { report([d, m], "type_name"); continue; }
             if (!isObject(fields)) { report([d, m], "not_object"); continue; }
-            // An entity can be linked to and has an id; a value can be embedded. A bad `$value` is reported once
-            // and makes the model both, so embedding it or linking to it reports nothing more.
-            const model = { isModel: true, name: `${d}:${m}`, fields: new Map(), list: [], entity: true, value: false };
+            // A bad `$kind` is reported once and leaves the kind null, which fits everywhere: embedding the model,
+            // linking to it or what a virtual one may do in it reports nothing more.
+            const model = { isModel: true, name: `${d}:${m}`, fields: new Map(), list: [], kind: "table" };
             models.set(model.name, model);
             for (const [f, raw] of Object.entries(fields)) {
-                if (f === VALUE_KEY) {
-                    if (raw === true) { model.entity = false; model.value = true; }
-                    else if (raw !== false) { report([d, m, f], "bad_setting"); model.value = true; }
+                if (f === DB_KEY) continue;
+                if (f === KIND_KEY) {
+                    model.kind = KINDS.includes(raw) ? raw : null;
+                    if (model.kind === null) report([d, m, f], "bad_setting");
                     continue;
                 }
                 if (!NAME.test(f)) { report([d, m, f], "bad_name"); continue; }
                 if (f === ID_FIELD) { report([d, m, f], "reserved"); continue; }
-                const def = newDef([d, m, f], raw, d);
+                const def = newDef([d, m, f], raw, d, model);
                 model.fields.set(f, def);
                 model.list.push(def);
                 defs.push(def);
@@ -199,7 +206,7 @@ export function loadModels(data, scalars) {
             const step = frame.step++;
             if (step === 0 && (v.ref?.kind === "model" || v.ref?.kind === "field")) return v.ref.target;
             if (step === 1 && takesItems(v)) {
-                v.items = newDef(null, v.raw.items, v.domain, v);
+                v.items = newDef(null, v.raw.items, v.domain, v.owner, v);
                 parse(v.items);
                 return v.items;
             }
@@ -271,10 +278,14 @@ export function loadModels(data, scalars) {
         let { nullable, items, to, many, one } = base;
         let failed = false;
         const before = problems.length;
-        // Only a value can be embedded (DDD's aggregate rule). A copy of an embedding field was checked at its source.
-        if (ref.kind === "model" && !ref.target.value) report(pathOf(v), "not_value");
+        // What this field uses directly: the model it embeds, or the one whose field it copies. What a copy embeds
+        // was checked at its source, and a chain of copies out of a virtual model fails where it leaves it.
+        const used = ref.kind === "model" ? ref.target : ref.kind === "field" ? ref.target.owner : null;
+        if (used?.kind === "virtual" && (v.owner.kind === "table" || v.owner.kind === "embedded")) report(pathOf(v), "virtual_stored");
+        // Only an embedded model goes inside another (DDD's aggregate rule), or a virtual one inside a virtual one.
+        else if (ref.kind === "model" && used.kind === "table") report(pathOf(v), "not_embedded");
         for (const key of Object.keys(written)) {
-            if (key === "type") continue;
+            if (key === "type" || (key === DB_KEY && !v.up)) continue;
             if (key === "nullable") { if (checkSetting(null, v, key)) nullable = written[key]; }
             else if (!allowed.includes(key)) report(pathOf(v, key), "unknown_setting");
             else if (key === "items") { if (v.items.failed) failed = true; else items = v.items.field; }
@@ -316,7 +327,7 @@ export function loadModels(data, scalars) {
 
     /**
      * The full name of the entity v's written `to` names, resolved in the domain where it's written, or null
-     * once reported. A field part is `not_entity` whether or not that field exists.
+     * once reported. A field part is `not_table` whether or not that field exists.
      */
     function linkTarget(v) {
         const value = v.raw.to;
@@ -328,8 +339,8 @@ export function loadModels(data, scalars) {
             const [, domain, name, field] = m;
             const home = `${domain ?? v.domain}:${name}`;
             const target = models.get(home);
-            if (field === undefined && target?.entity) return home;
-            code = field !== undefined || target || (domain === undefined && Object.hasOwn(types, name)) ? "not_entity" : "unresolved";
+            if (field === undefined && target && (target.kind === "table" || target.kind === null)) return home;
+            code = field !== undefined || target || (domain === undefined && Object.hasOwn(types, name)) ? "not_table" : "unresolved";
         }
         report(pathOf(v, "to"), code);
         return null;
@@ -409,9 +420,9 @@ export function loadModels(data, scalars) {
     // visible shape.
     const context = { types, $meta, get };
     for (const m of models.values()) {
-        // An entity's implicit id comes first: a uuid v7, missing or null until the record is saved.
-        const id = m.entity ? [[ID_FIELD, { kind: "type", type: ID_TYPE, settings: {}, nullable: true }]] : [];
-        const model = { name: m.name, fields: new Map([...id, ...[...m.fields].map(([f, def]) => [f, def.field])]) };
+        // A table's implicit id comes first: a uuid v7, missing or null until the record is saved.
+        const id = m.kind === "table" ? [[ID_FIELD, { kind: "type", type: ID_TYPE, settings: {}, nullable: true }]] : [];
+        const model = { name: m.name, kind: m.kind, fields: new Map([...id, ...[...m.fields].map(([f, def]) => [f, def.field])]) };
         Object.defineProperty(model, "context", { value: context });
         // [name, field] in declared order, built once here rather than per payload object.
         Object.defineProperty(model, "entries", { value: [...model.fields] });
@@ -460,7 +471,7 @@ function publicField(f) {
 
 /**
  * What a model from loadModels holds: field name → resolved field, in name order (Go's and Rust's parsed JSON don't
- * keep the file's). An entity's implicit id is one of them. An embedded model is named, not expanded.
+ * keep the file's). A table's implicit id is one of them. An embedded model is named, not expanded.
  */
 export function fieldsOf(model) {
     return Object.fromEntries([...model.fields].sort(([a], [b]) => compareText(a, b)).map(([name, f]) => [name, publicField(f)]));

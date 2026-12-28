@@ -279,7 +279,7 @@ test("a column built by the rule accepts what the field accepts and refuses what
     await pg.exec(sql);
     for (const t of withSettings) {
         for (const [i, { settings, inputs, stored = {}, lenient = {} }] of SETTING_SAMPLES[t.name].entries()) {
-            const { models } = loadModels({ app: { m: { $value: true, f: { type: t.name, ...settings } } } }, scalars);
+            const { models } = loadModels({ app: { m: { $kind: "embedded", f: { type: t.name, ...settings } } } }, scalars);
             const model = models.get("app:m");
             const table = `${t.name}_${i}`;
             await pg.exec(`CREATE TABLE ${table} (f ${pgColumn(t, settings, "f")})`);

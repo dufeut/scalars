@@ -105,8 +105,9 @@ $defs:
     bad_name: Names are lowercase letters, digits and underscores, starting with a letter.
     type_name: A model can't take a type's name.
     reserved: This name is reserved.
-    not_value: Only a value model can be embedded; link to an entity instead.
-    not_entity: A link must point at an entity.
+    not_embedded: Only an embedded model can go inside another one; link to this one instead.
+    not_table: A link must point at a model that is a table.
+    virtual_stored: A virtual model is never stored, so only a virtual model can use it.
     conflicting_setting: Can't be used with "{setting}".
     misplaced: Not allowed here.
     unresolved: No type or model by this name.

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../build.mjs";
-import { ID_FIELD, ID_TYPE, NAME, REF, compareText, fieldsOf, fitsNumeric, isValidModel, loadModels, patchModel, problem, sortProblems, validateModel } from "../lib/models.mjs";
+import { ID_FIELD, ID_TYPE, KINDS, NAME, REF, compareText, fieldsOf, fitsNumeric, isValidModel, loadModels, patchModel, problem, sortProblems, validateModel } from "../lib/models.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { scalars } = build(root);
@@ -18,6 +18,7 @@ test("load cases", async (t) => {
             const r = loadModels(c.data, scalars);
             assert.equal(r.ok, c.ok, JSON.stringify(r.problems ?? r.models?.all));
             if (c.ok) assert.deepEqual(r.models.all, c.all);
+            if (c.kinds) assert.deepEqual(Object.fromEntries(r.models.all.map((name) => [name, r.models.get(name).kind])), c.kinds);
             else assert.deepEqual(r.problems, c.problems);
         });
     }
@@ -137,8 +138,8 @@ test("a 20,000-deep items chain is refused at each field holding it, and a probl
 
 test("a 5,000-long model chain is refused once, at the outermost model", () => {
     const app = {};
-    for (let i = 0; i < 5000; i++) app[`m${i}`] = { $value: true, n: `m${i + 1}` };
-    app.m5000 = { $value: true, n: "string" };
+    for (let i = 0; i < 5000; i++) app[`m${i}`] = { $kind: "embedded", n: `m${i + 1}` };
+    app.m5000 = { $kind: "embedded", n: "string" };
     const r = loadModels({ app }, scalars);
     assert.deepEqual(r.problems.map((p) => p.pointer), ["/app/m0/n"]);
 });
@@ -320,21 +321,24 @@ test("schema refuses bad names and unknown settings", async () => {
     assert.ok(!validate({ app: { user: { x: { type: "array", items: { type: "string", nullable: 1 } } } } }), "a nested bad setting");
     assert.ok(!validate({ app: { user: { x: "Not a ref" } } }), "a bad reference");
     assert.ok(!validate({ app: { "user-1": {} } }), "a bad model name");
-    assert.ok(!validate({ app: { user: { $value: "yes" } } }), "$value is a boolean");
-    assert.ok(validate({ app: { user: { $value: false } } }), "$value false is an entity");
+    for (const kind of KINDS) assert.ok(validate({ app: { user: { $kind: kind } } }), kind);
+    for (const kind of ["view", true, null]) assert.ok(!validate({ app: { user: { $kind: kind } } }), `no $kind ${kind}`);
+    for (const db of [5, null, { unique: [["a"]] }]) assert.ok(validate({ $db: db, app: { user: { $db: db, x: { type: "string", $db: db } } } }), "$db holds anything");
+    assert.ok(!validate({ app: { user: { x: { type: "array", items: { type: "string", $db: {} } } } } }), "no $db under items");
+    assert.ok(!validate({ app: { $db: {} } }), "no $db in a domain");
     assert.ok(!validate({ app: { user: { $note: 1 } } }), "no other $ key in a model");
     assert.ok(validate({ $schema: "../schema/models.schema.json", app: { user: { x: "billing:invoice.total" } } }));
 });
 
 test("schema setting keys are the $meta.params keys plus items, to, many and one", () => {
-    const keys = Object.keys(modelsSchema.$defs.field.oneOf.find((s) => s.type === "object").properties).filter((k) => k !== "type");
+    const keys = Object.keys(modelsSchema.$defs.settings.properties).filter((k) => k !== "type");
     assert.deepEqual([...keys].sort(), [...Object.keys(scalars.$meta.params), "items", "to", "many", "one"].sort());
     assert.equal(new RegExp(modelsSchema.$defs.name.pattern).source, NAME.source);
     assert.equal(new RegExp(modelsSchema.$defs.reference.pattern).source, REF.source);
 });
 
 test("schema settings have the $meta.params kinds and limits", () => {
-    const props = modelsSchema.$defs.field.oneOf.find((s) => s.type === "object").properties;
+    const props = modelsSchema.$defs.settings.properties;
     for (const [name, p] of Object.entries(scalars.$meta.params)) {
         const s = props[name];
         assert.equal(s.type, p.type, `${name}.type`);

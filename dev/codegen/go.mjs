@@ -2,12 +2,12 @@
 // Everything is written already gofmt-clean, and the table is plain composite literals, so Go builds it statically.
 import { fail, header, int64, lockedVersion, noLoneSurrogate, readEngine } from "./common.mjs";
 import { engineNames, identifiers, metaFields, paramRules, pascal } from "./model.mjs";
-import { ID_FIELD, ID_TYPE, LINK_KEYWORD, MAX_DEPTH, VALUE_KEY } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH } from "../lib/models.mjs";
 
 /** Names the engine exports, so no type may take them (nor the Reason constants: see emitGo). */
 export const RESERVED_GO = [
     "Meta", "ScalarError", "Reason", "TextScalar", "IntScalar", "NumberScalar", "BoolScalar", "ShapeScalar", "Get", "All", "Lookup",
-    "Models", "ModelSet", "Model", "ModelError", "ModelsError", "Problem", "Field",
+    "Models", "ModelSet", "Model", "ModelKind", "KindTable", "KindEmbedded", "KindVirtual", "ModelError", "ModelsError", "Problem", "Field",
 ];
 
 const TEXT_VERSION = lockedVersion("go/go.mod", "golang.org/x/text"); // the version the runner tests with
@@ -153,7 +153,7 @@ ${reasons.join("")})
 // maxDepth is how deep models may nest, each model and each \`items\` one level; deeper is refused at load.
 const maxDepth = ${MAX_DEPTH}
 
-// idField is every entity's implicit field, and idType its type.
+// idField is every table's implicit field, and idType its type.
 const idField = ${str(ID_FIELD)}
 
 const idType = ${str(ID_TYPE)}
@@ -161,8 +161,18 @@ const idType = ${str(ID_TYPE)}
 // linkKeyword is the type of a link field.
 const linkKeyword = ${str(LINK_KEYWORD)}
 
-// valueKey is the one "$" key a model may hold: true makes it a value, the only kind that can be embedded.
-const valueKey = ${str(VALUE_KEY)}
+// kindKey is the key for a model's kind.
+const kindKey = ${str(KIND_KEY)}
+
+// dbKey is the key for whatever stores the models, never read here.
+const dbKey = ${str(DB_KEY)}
+
+// ModelKind says what a model is for. A table (the default) is stored and has an id; an embedded model lives inside
+// others; a virtual one only validates.
+type ModelKind string
+
+const (
+${KINDS.map((k) => `\tKind${pascal(k)} ModelKind = ${str(k)}\n`).join("")})
 
 // paramRules holds the limits of each setting in $meta.params.
 var paramRules = [...]paramRule{

@@ -1318,16 +1318,21 @@ const FAIL = {
 const PARAM_RULES: Readonly<Record<string, ParamRule>> = {"length":{"kind":"integer","minimum":1,"maximum":10485760,"minItems":null,"maxItemBytes":null},"precision":{"kind":"integer","minimum":1,"maximum":1000,"minItems":null,"maxItemBytes":null},"scale":{"kind":"integer","minimum":-1000,"maximum":1000,"minItems":null,"maxItemBytes":null},"fractional_seconds":{"kind":"integer","minimum":0,"maximum":6,"minItems":null,"maxItemBytes":null},"values":{"kind":"array","minimum":null,"maximum":null,"minItems":1,"maxItemBytes":63},"nullable":{"kind":"boolean","minimum":null,"maximum":null,"minItems":null,"maxItemBytes":null}};
 
 /** The message template of each error code in $meta.errors. */
-const ERRORS: Readonly<Record<string, string>> = {"required":"Required.","unknown_field":"Not a field of this model.","not_object":"Must be an object.","not_list":"Must be a list.","too_long":"At most {max} characters.","not_allowed":"Must be one of: {values}.","too_many_digits":"Too many digits for precision {precision}, scale {scale}.","duplicate":"Listed twice.","not_id":"Must be an id.","bad_name":"Names are lowercase letters, digits and underscores, starting with a letter.","type_name":"A model can't take a type's name.","reserved":"This name is reserved.","not_value":"Only a value model can be embedded; link to an entity instead.","not_entity":"A link must point at an entity.","conflicting_setting":"Can't be used with \"{setting}\".","misplaced":"Not allowed here.","unresolved":"No type or model by this name.","alias":"This is an alias; write \"{canonical}\".","unknown_setting":"This type takes no such setting.","bad_setting":"Out of range or the wrong kind of value.","missing_setting":"Needs \"{setting}\".","cycle":"This reference leads back to itself.","too_deep":"Models nest more than {max} levels deep."};
+const ERRORS: Readonly<Record<string, string>> = {"required":"Required.","unknown_field":"Not a field of this model.","not_object":"Must be an object.","not_list":"Must be a list.","too_long":"At most {max} characters.","not_allowed":"Must be one of: {values}.","too_many_digits":"Too many digits for precision {precision}, scale {scale}.","duplicate":"Listed twice.","not_id":"Must be an id.","bad_name":"Names are lowercase letters, digits and underscores, starting with a letter.","type_name":"A model can't take a type's name.","reserved":"This name is reserved.","not_embedded":"Only an embedded model can go inside another one; link to this one instead.","not_table":"A link must point at a model that is a table.","virtual_stored":"A virtual model is never stored, so only a virtual model can use it.","conflicting_setting":"Can't be used with \"{setting}\".","misplaced":"Not allowed here.","unresolved":"No type or model by this name.","alias":"This is an alias; write \"{canonical}\".","unknown_setting":"This type takes no such setting.","bad_setting":"Out of range or the wrong kind of value.","missing_setting":"Needs \"{setting}\".","cycle":"This reference leads back to itself.","too_deep":"Models nest more than {max} levels deep."};
 
 /** Nesting deeper than this, each model and each `items` one level, is refused at load. */
 const MAX_DEPTH = 64;
-/** Every entity's implicit field, and its type. */
+/** Every table's implicit field, and its type. */
 const ID_FIELD = "id";
 const ID_TYPE = "uuid_v7";
-/** The type of a link field, and the one `$` key a model may hold (true: a value, which can be embedded). */
+/** The type of a link field. */
 const LINK_KEYWORD = "link";
-const VALUE_KEY = "$value";
+/** The key for a model's kind, and the key for whatever stores the models, never read here. */
+const KIND_KEY = "$kind";
+const DB_KEY = "$db";
+/** A table (the default) is stored and has an id; an embedded model lives inside others; a virtual one only validates. */
+export type ModelKind = "table" | "embedded" | "virtual";
+const KINDS: readonly unknown[] = ["table", "embedded", "virtual"] satisfies ModelKind[];
 /** A domain, model or field name, and a reference: [domain:]name[.field]. */
 const NAME_PATTERN = "^[a-z][a-z0-9_]*$";
 const REF_PATTERN = "^(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\\.([a-z][a-z0-9_]*))?$";

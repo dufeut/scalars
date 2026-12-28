@@ -2,13 +2,14 @@
 // Everything is written rustfmt-clean, and every static is a plain constant expression, so nothing runs at load.
 import { header, int64, lockedVersion, noLoneSurrogate, readEngine } from "./common.mjs";
 import { engineNames, identifiers, metaFields, paramRules, pascal } from "./model.mjs";
-import { ID_FIELD, ID_TYPE, LINK_KEYWORD, MAX_DEPTH, VALUE_KEY } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH } from "../lib/models.mjs";
 
 /** Names the engine defines and the statics it uses, so no type may take them (only upper-case ones can meet a type). */
 export const RESERVED_RUST = [
-    "META", "ALL", "INDEX", "WS", "PARAM_RULES", "ERRORS", "MAX_DEPTH", "ID_FIELD", "ID_TYPE", "LINK_KEYWORD", "VALUE_KEY",
+    "META", "ALL", "INDEX", "WS", "PARAM_RULES", "ERRORS", "MAX_DEPTH", "ID_FIELD", "ID_TYPE", "LINK_KEYWORD", "KIND_KEY",
+    "DB_KEY",
     "Kind", "lookup",
-    "models", "Models", "Model", "ModelError", "ModelsError", "Problem", "Field",
+    "models", "Models", "Model", "ModelKind", "ModelError", "ModelsError", "Problem", "Field",
 ];
 
 const REGEX_VERSION = lockedVersion("rust/Cargo.lock", "regex"); // the versions the runner tests with
@@ -138,13 +139,34 @@ ${reasons.map(([r]) => `            Reason::${pascal(r)} => ${str(r)},\n`).join(
 /// How deep models may nest, each model and each \`items\` one level; deeper is refused at load.
 const MAX_DEPTH: usize = ${MAX_DEPTH};
 
-/// Every entity's implicit field, and its type.
+/// Every table's implicit field, and its type.
 const ID_FIELD: &str = ${str(ID_FIELD)};
 const ID_TYPE: &str = ${str(ID_TYPE)};
 /// The type of a link field.
 const LINK_KEYWORD: &str = ${str(LINK_KEYWORD)};
-/// The one "$" key a model may hold: true makes it a value, the only kind that can be embedded.
-const VALUE_KEY: &str = ${str(VALUE_KEY)};
+/// The key for a model's kind.
+const KIND_KEY: &str = ${str(KIND_KEY)};
+/// The key for whatever stores the models, never read here.
+const DB_KEY: &str = ${str(DB_KEY)};
+
+/// What a model is for. A table (the default) is stored and has an id; an embedded model lives inside others; a
+/// virtual one only validates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+${KINDS.map((k) => `    ${pascal(k)},\n`).join("")}}
+
+impl ModelKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+${KINDS.map((k) => `            ModelKind::${pascal(k)} => ${str(k)},\n`).join("")}        }
+    }
+
+    fn from_name(name: &str) -> Option<ModelKind> {
+        match name {
+${KINDS.map((k) => `            ${str(k)} => Some(ModelKind::${pascal(k)}),\n`).join("")}            _ => None,
+        }
+    }
+}
 
 /// The limits of each setting in $meta.params.
 static PARAM_RULES: &[ParamRule] = &[

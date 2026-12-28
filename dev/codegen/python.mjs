@@ -1,7 +1,7 @@
 // Emits dist/python/scalars.py: the hand-written engine (engine.py, then models.py) followed by one generated record per type.
 import { header, readEngine } from "./common.mjs";
 import { identifiers, metaFields, paramRules } from "./model.mjs";
-import { ID_FIELD, ID_TYPE, LINK_KEYWORD, MAX_DEPTH, NAME, REF, VALUE_KEY } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, LINK_KEYWORD, MAX_DEPTH, NAME, REF } from "../lib/models.mjs";
 
 /** A ^...$ pattern's source without its anchors. */
 const unanchored = (re) => re.source.replace(/^\^/, "").replace(/\$$/, "");
@@ -19,7 +19,7 @@ const KEYWORDS_PY = [
  */
 export const RESERVED_PY = [
     "Scalar", "ScalarError", "Name", "get", "all", "Final", "Generic", "Literal", "TypeVar", "T",
-    "models", "Models", "Model", "ModelError", "ModelsError", "Problem", "Field",
+    "models", "Models", "Model", "ModelKind", "ModelError", "ModelsError", "Problem", "Field",
     "str", "int", "float", "bool", "dict", "list", "tuple",
     ...KEYWORDS_PY,
 ];
@@ -70,9 +70,13 @@ export function emitPython(models, version, meta) {
         reasons.map(([r]) => `    ${r.toUpperCase()}: Final = _Failure(Reason.${r.toUpperCase()})\n`).join("") + "\n\n";
     const tables = `${reasonClass}_PARAM_RULES: Final = ${lit(paramRules(meta))}\n_ERRORS: Final = ${lit(meta.errors)}\n` +
         `_MAX_DEPTH: Final = ${MAX_DEPTH}  # nesting deeper than this, each model and each \`items\` one level, is refused at load\n` +
-        `# Every entity's implicit field and its type; the type of a link field; the one "$" key a model may hold.\n` +
+        `# Every table's implicit field and its type; the type of a link field; the key for a model's kind; the key for\n` +
+        `# whatever stores the models, never read here.\n` +
         `_ID_FIELD: Final = ${lit(ID_FIELD)}\n_ID_TYPE: Final = ${lit(ID_TYPE)}\n` +
-        `_LINK_KEYWORD: Final = ${lit(LINK_KEYWORD)}\n_VALUE_KEY: Final = ${lit(VALUE_KEY)}\n` +
+        `_LINK_KEYWORD: Final = ${lit(LINK_KEYWORD)}\n_KIND_KEY: Final = ${lit(KIND_KEY)}\n_DB_KEY: Final = ${lit(DB_KEY)}\n` +
+        `# A model's kind: a table (the default) is stored and has an id; an embedded one lives inside others; a virtual\n` +
+        `# one only validates.\n` +
+        `ModelKind = Literal[${KINDS.map(lit).join(", ")}]\n_KINDS: Final[tuple[ModelKind, ...]] = (${KINDS.map(lit).join(", ")})\n` +
         `# A name, and a reference ([domain:]name[.field]); unanchored, for fullmatch (with match, "$" would accept a final "\\n").\n` +
         `_NAME_PATTERN: Final = ${lit(unanchored(NAME))}\n_REF_PATTERN: Final = ${lit(unanchored(REF))}\n`;
     return { "python/scalars.py": `${top}${ENGINE}\n\n${tables}\n${table}\n${names}\n\n${every}\n` };

@@ -1861,7 +1861,7 @@ const (
 // maxDepth is how deep models may nest, each model and each `items` one level; deeper is refused at load.
 const maxDepth = 64
 
-// idField is every entity's implicit field, and idType its type.
+// idField is every table's implicit field, and idType its type.
 const idField = "id"
 
 const idType = "uuid_v7"
@@ -1869,8 +1869,21 @@ const idType = "uuid_v7"
 // linkKeyword is the type of a link field.
 const linkKeyword = "link"
 
-// valueKey is the one "$" key a model may hold: true makes it a value, the only kind that can be embedded.
-const valueKey = "$value"
+// kindKey is the key for a model's kind.
+const kindKey = "$kind"
+
+// dbKey is the key for whatever stores the models, never read here.
+const dbKey = "$db"
+
+// ModelKind says what a model is for. A table (the default) is stored and has an id; an embedded model lives inside
+// others; a virtual one only validates.
+type ModelKind string
+
+const (
+	KindTable ModelKind = "table"
+	KindEmbedded ModelKind = "embedded"
+	KindVirtual ModelKind = "virtual"
+)
 
 // paramRules holds the limits of each setting in $meta.params.
 var paramRules = [...]paramRule{
@@ -1896,8 +1909,9 @@ var errorTemplates = [...]errorTemplate{
 	{"bad_name", "Names are lowercase letters, digits and underscores, starting with a letter."},
 	{"type_name", "A model can't take a type's name."},
 	{"reserved", "This name is reserved."},
-	{"not_value", "Only a value model can be embedded; link to an entity instead."},
-	{"not_entity", "A link must point at an entity."},
+	{"not_embedded", "Only an embedded model can go inside another one; link to this one instead."},
+	{"not_table", "A link must point at a model that is a table."},
+	{"virtual_stored", "A virtual model is never stored, so only a virtual model can use it."},
 	{"conflicting_setting", "Can't be used with \"{setting}\"."},
 	{"misplaced", "Not allowed here."},
 	{"unresolved", "No type or model by this name."},

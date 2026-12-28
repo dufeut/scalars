@@ -45,11 +45,12 @@ test("meta carries the error templates", () => {
     assert.equal(e.too_long, "At most {max} characters.");
     assert.deepEqual(Object.keys(e).sort(), [
         "alias", "bad_name", "bad_setting", "conflicting_setting", "cycle", "duplicate", "misplaced", "missing_setting",
-        "not_allowed", "not_entity", "not_id", "not_list", "not_object", "not_value", "required", "reserved", "too_deep", "too_long",
-        "too_many_digits", "type_name", "unknown_field", "unknown_setting", "unresolved",
+        "not_allowed", "not_embedded", "not_id", "not_list", "not_object", "not_table", "required", "reserved", "too_deep", "too_long",
+        "too_many_digits", "type_name", "unknown_field", "unknown_setting", "unresolved", "virtual_stored",
     ]);
-    assert.deepEqual([e.reserved, e.not_value, e.not_entity, e.conflicting_setting, e.misplaced, e.duplicate, e.not_id], [
-        "This name is reserved.", "Only a value model can be embedded; link to an entity instead.", "A link must point at an entity.",
+    assert.deepEqual([e.reserved, e.not_embedded, e.not_table, e.virtual_stored, e.conflicting_setting, e.misplaced, e.duplicate, e.not_id], [
+        "This name is reserved.", "Only an embedded model can go inside another one; link to this one instead.", "A link must point at a model that is a table.",
+        "A virtual model is never stored, so only a virtual model can use it.",
         'Can\'t be used with "{setting}".', "Not allowed here.", "Listed twice.", "Must be an id.",
     ]);
 });

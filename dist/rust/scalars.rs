@@ -2161,13 +2161,43 @@ impl Reason {
 /// How deep models may nest, each model and each `items` one level; deeper is refused at load.
 const MAX_DEPTH: usize = 64;
 
-/// Every entity's implicit field, and its type.
+/// Every table's implicit field, and its type.
 const ID_FIELD: &str = "id";
 const ID_TYPE: &str = "uuid_v7";
 /// The type of a link field.
 const LINK_KEYWORD: &str = "link";
-/// The one "$" key a model may hold: true makes it a value, the only kind that can be embedded.
-const VALUE_KEY: &str = "$value";
+/// The key for a model's kind.
+const KIND_KEY: &str = "$kind";
+/// The key for whatever stores the models, never read here.
+const DB_KEY: &str = "$db";
+
+/// What a model is for. A table (the default) is stored and has an id; an embedded model lives inside others; a
+/// virtual one only validates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+    Table,
+    Embedded,
+    Virtual,
+}
+
+impl ModelKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ModelKind::Table => "table",
+            ModelKind::Embedded => "embedded",
+            ModelKind::Virtual => "virtual",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<ModelKind> {
+        match name {
+            "table" => Some(ModelKind::Table),
+            "embedded" => Some(ModelKind::Embedded),
+            "virtual" => Some(ModelKind::Virtual),
+            _ => None,
+        }
+    }
+}
 
 /// The limits of each setting in $meta.params.
 static PARAM_RULES: &[ParamRule] = &[
@@ -2242,10 +2272,17 @@ static ERRORS: &[(&str, &str)] = &[
     ("type_name", "A model can't take a type's name."),
     ("reserved", "This name is reserved."),
     (
-        "not_value",
-        "Only a value model can be embedded; link to an entity instead.",
+        "not_embedded",
+        "Only an embedded model can go inside another one; link to this one instead.",
     ),
-    ("not_entity", "A link must point at an entity."),
+    (
+        "not_table",
+        "A link must point at a model that is a table.",
+    ),
+    (
+        "virtual_stored",
+        "A virtual model is never stored, so only a virtual model can use it.",
+    ),
     ("conflicting_setting", "Can't be used with \"{setting}\"."),
     ("misplaced", "Not allowed here."),
     ("unresolved", "No type or model by this name."),
