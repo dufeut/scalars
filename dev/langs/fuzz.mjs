@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ID_FIELD, LINK_KEYWORD, VALUE_KEY, fieldsOf, loadModels, patchModel, validateModel } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, KINDS, KIND_KEY, LINK_KEYWORD, fieldsOf, loadModels, patchModel, validateModel } from "../lib/models.mjs";
 import { CASES, DIST, runAll } from "./runners.mjs";
 
 const seed = Number(process.argv[2] ?? Date.now() % 2 ** 32) >>> 0;
@@ -52,38 +52,44 @@ function settings(t) {
 
 /** A model reference written in `domain`: the bare name when it's at home, sometimes. */
 const refTo = (domain, [d, m]) => (d === domain && chance(0.5) ? m : `${d}:${m}`);
-/** A model's fields as written, without VALUE_KEY. */
-const ownKeys = (fields) => Object.keys(fields).filter((k) => k !== VALUE_KEY);
+/** A model's fields as written, without its `$` keys. */
+const ownKeys = (fields) => Object.keys(fields).filter((k) => !k.startsWith("$"));
+const kindOf = (fields) => fields[KIND_KEY] ?? "table";
+/** What DB_KEY may hold: anything, since no engine reads it. */
+const dbSettings = () => pick([{}, { unique: [["a", "b"]] }, { type: "nope", length: 0, $kind: "x" }, [], "x", 5, true, null]);
 
 /**
  * One written field: a type name, a model name, a field reference, a link, or an object with settings. References
- * point at models written earlier (`done`, [domain, model, fields, isValue]), so a file without a deliberate mistake
- * has no cycle; only a value is embedded. A link (never under `items`) points at any entity, `self` included (the
- * model being written, [domain, model, isValue]): links are no edges, so they can't make a cycle.
+ * point at models written earlier (`done`, [domain, model, fields, kind]), so a file without a deliberate mistake
+ * has no cycle; only what `self` (the model being written, [domain, model, kind]) may use is embedded or copied. A
+ * link (never under `items`) points at any table, `self` included: links are no edges, so they can't make a cycle.
  */
 function field(done, domain, self, depth = 0) {
     if (depth === 0 && chance(0.15)) {
-        const entities = done.filter((x) => !x[3]).concat(self[2] ? [] : [self]);
-        if (entities.length) {
-            const f = { type: LINK_KEYWORD, to: refTo(domain, pick(entities)) };
+        const tables = done.filter((x) => x[3] === "table").concat(self[2] === "table" ? [self] : []);
+        if (tables.length) {
+            const f = { type: LINK_KEYWORD, to: refTo(domain, pick(tables)) };
             if (chance(0.25)) f.many = true;
             else if (chance(0.2)) f.one = true;
             if (chance(0.2)) f.nullable = true;
+            if (chance(0.1)) f[DB_KEY] = dbSettings();
             return f;
         }
     }
     const r = random();
-    const values = done.filter((x) => x[3]);
+    const usable = done.filter((x) => x[3] !== "virtual" || self[2] === "virtual");
+    const inner = usable.filter((x) => x[3] !== "table");
     if (r < 0.3) return pick(typeNames);
-    if (r < 0.42 && values.length) return refTo(domain, pick(values));
-    if (r < 0.5 && done.length) {
-        const [d, m, fields] = pick(done);
+    if (r < 0.42 && inner.length) return refTo(domain, pick(inner));
+    if (r < 0.5 && usable.length) {
+        const [d, m, fields] = pick(usable);
         return `${d}:${m}.${pick(Object.keys(fields))}`;
     }
     const type = chance(0.15) && depth < 2 ? "array" : pick(typeNames);
     const f = { type, ...settings(types[type]) };
     if (type === "array") f.items = field(done, domain, self, depth + 1);
     if (chance(0.25)) f.nullable = true;
+    if (depth === 0 && chance(0.1)) f[DB_KEY] = dbSettings();
     return f;
 }
 
@@ -92,10 +98,21 @@ function mistake(data, file) {
     const [d, m] = pick(file.names);
     const fields = data[d][m];
     const key = pick(ownKeys(fields));
-    const kinds = (value) => file.names.filter(([d2, m2]) => (data[d2][m2][VALUE_KEY] === true) === value);
-    switch (int(0, 15)) {
-        case 12: { const e = kinds(false); fields[key] = e.length ? refTo(d, pick(e)) : "no_such_model"; break; } // embeds an entity
-        case 13: { const v = kinds(true); fields[key] = { type: LINK_KEYWORD, to: v.length ? refTo(d, pick(v)) : "email" }; break; } // links to a value
+    const kinds = (...wanted) => file.names.filter(([d2, m2]) => wanted.includes(kindOf(data[d2][m2])));
+    switch (int(0, 20)) {
+        case 12: { const t = kinds("table"); fields[key] = t.length ? refTo(d, pick(t)) : "no_such_model"; break; } // embeds a table
+        case 13: { const v = kinds("embedded", "virtual"); fields[key] = { type: LINK_KEYWORD, to: v.length ? refTo(d, pick(v)) : "email" }; break; } // links to no table
+        case 16: fields[KIND_KEY] = pick(["view", "Table", "", true, null, []]); break;
+        case 17: fields.$note = pick([true, "string"]); break;
+        case 18: case 19: { // maybe a stored model using a virtual one: embedded, copied, or under `items`
+            const v = kinds("virtual");
+            if (!v.length) break;
+            const [d2, m2] = pick(v);
+            const used = pick([`${d2}:${m2}`, `${d2}:${m2}.${pick(ownKeys(data[d2][m2]))}`]);
+            fields[key] = pick([used, { type: used, nullable: true }, { type: "array", items: used }]);
+            break;
+        }
+        case 20: fields[key] = { type: "array", items: { type: "string", [DB_KEY]: dbSettings() } }; break;
         case 14: fields[key] = { type: LINK_KEYWORD, to: refTo(d, pick(file.names)), many: true, one: true }; break;
         case 15: fields[ID_FIELD] = "string"; break;
         case 10: fields[key] = pick([...aliasOf.keys()]); break;
@@ -120,12 +137,16 @@ function modelsFile() {
     for (const d of domains) for (let i = int(1, 4); i > 0; i--) file.names.push([d, `m${i}`]);
     const data = {}, done = [];
     for (const [d, m] of file.names) {
-        const isValue = chance(0.5);
+        const kind = pick(KINDS);
         const fields = {};
-        for (const name of NAMES.slice(0, int(1, 5))) fields[name] = field(done, d, [d, m, isValue]);
-        (data[d] ??= {})[m] = isValue ? { [VALUE_KEY]: true, ...fields } : fields;
-        done.push([d, m, fields, isValue]);
+        for (const name of NAMES.slice(0, int(1, 5))) fields[name] = field(done, d, [d, m, kind]);
+        const model = { ...fields };
+        if (kind !== "table" || chance(0.3)) model[KIND_KEY] = kind; // written last: its place doesn't matter
+        if (chance(0.2)) model[DB_KEY] = dbSettings();
+        (data[d] ??= {})[m] = model;
+        done.push([d, m, fields, kind]);
     }
+    if (chance(0.2)) data[DB_KEY] = dbSettings();
     if (chance(0.2)) mistake(data, file);
     return data;
 }
@@ -197,8 +218,8 @@ function ids() {
 
 function payload(data, domain, fields, depth = 0) {
     const out = {};
-    // An entity's implicit id is sometimes there: an id, or null.
-    if (fields[VALUE_KEY] !== true && chance(0.3)) out[ID_FIELD] = chance(0.8) ? id() : null;
+    // A table's implicit id is sometimes there: an id, or null.
+    if (kindOf(fields) === "table" && chance(0.3)) out[ID_FIELD] = chance(0.8) ? id() : null;
     for (const k of ownKeys(fields)) out[k] = value(data, domain, fields[k], depth);
     return out;
 }
@@ -228,8 +249,9 @@ for (let i = 0; i < count; i++) {
     const data = modelsFile();
     const name = `fuzz_${seed}_${i}`;
     const loaded = loadModels(data, scalars);
+    const each = (of) => Object.fromEntries(loaded.models.all.map((m) => [m, of(loaded.models.get(m))]));
     cases.models.load.push(loaded.ok
-        ? { name, data, ok: true, all: [...loaded.models.all], fields: Object.fromEntries(loaded.models.all.map((m) => [m, fieldsOf(loaded.models.get(m))])) }
+        ? { name, data, ok: true, all: [...loaded.models.all], kinds: each((m) => m.kind), fields: each(fieldsOf) }
         : { name, data, ok: false, problems: json(loaded.problems) });
     loadCount++;
     if (!loaded.ok) continue;
