@@ -84,7 +84,7 @@ function show(name) {
 
         ${t.normalize ? `<h3>Normalize</h3><table>${t.normalize.map((s) => `<tr><td>${code(s)}</td><td>${esc(meta.normalize_steps[s] || "")}</td></tr>`).join("")}</table>` : ""}
         ${t.check ? `<h3>Check</h3><p>${code(t.check)} ${esc(meta.checks[t.check] || "")}</p>` : ""}
-        ${t.params ? `<h3>Settings</h3><table>${t.params.map((p) => `<tr><td>${code(p)}</td><td>${esc(meta.params[p]?.description || "")}</td></tr>`).join("")}</table>` : ""}
+        ${t.params ? `<h3>Settings</h3><table>${t.params.map((p) => `<tr><td>${code(meta.params[p]?.written ?? p)}${meta.params[p]?.written ? ` (${code(p)})` : ""}</td><td>${esc(meta.params[p]?.description || "")}</td></tr>`).join("")}</table>` : ""}
 
         <h3>HTML</h3>${t.html?.note ? `<p>${esc(t.html.note)}</p>` : ""}${pre(t.html)}
         <h3>JSON Schema</h3>${pre(t.schema)}

@@ -1,6 +1,6 @@
 # Limits on a field: `gt`, `gte`, `lt`, `lte`, `min`, `max`
 
-Status: approved by the owner on 2026-12-29. Nothing is built yet. Nothing here cares for files of earlier versions.
+Status: approved by the owner on 2026-12-29. Part 1, `scalars`, is built (0.13.0). Nothing here cares for files of earlier versions.
 
 ## Why
 
@@ -61,7 +61,7 @@ mean the same.
   compared digit by digit, never as a floating-point number, in all five languages.
 - **Decimals that Postgres rounds.** With `scale` 2 it keeps 0.994 as 0.99 and only then looks at the limit.
   `validate` looks at what was sent, so `lte: "0.99"` refuses 0.994. That is the one place where it is stricter than the
-  database. A limit with more places than `scale` is refused.
+  database. `gt` and `lt` look at the rounded value: 0.001 is kept as 0.00, so it isn't more than 0. A limit with more places than `scale` is refused.
 - **`float32`.** Postgres says that a stored 0.1 is more than 0.1 when it compares it with a more exact
   one. The limit is read as the field's own type, in the database and in `validate`.
 - **Characters** are code points everywhere, but for HTML's `maxlength`, which counts an emoji as two. It stays as it

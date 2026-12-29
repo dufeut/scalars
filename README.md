@@ -11,7 +11,7 @@ Download one file into your project and use it. There's no package to install.
 **Python** (3.10 or newer, no dependencies)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/python/scalars.py
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/python/scalars.py
 ```
 
 ```python
@@ -29,7 +29,7 @@ except scalars.ScalarError as e:
 **TypeScript** (5.6 or newer, or Node 22.18 or newer; no dependencies)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/ts/scalars.ts
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/ts/scalars.ts
 ```
 
 ```ts
@@ -47,7 +47,7 @@ try {
 **JavaScript** (any browser, or Node 22 or newer; no dependencies, no build step): the same module, compiled from `scalars.ts`
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/ts/scalars.js
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/ts/scalars.js
 ```
 
 ```js
@@ -57,14 +57,14 @@ import { scalars } from "./scalars.js";
 To load it at runtime instead, import it from jsDelivr, which serves it as JavaScript. raw.githubusercontent.com serves `text/plain`, which browsers refuse as a module.
 
 ```js
-const { scalars } = await import("https://cdn.jsdelivr.net/gh/dufeut/scalars@v0.12.0/dist/ts/scalars.js");
+const { scalars } = await import("https://cdn.jsdelivr.net/gh/dufeut/scalars@v0.13.0/dist/ts/scalars.js");
 ```
 
 **Go** (1.21 or newer, needs `golang.org/x/text`)
 
 ```sh
-curl --create-dirs -o scalars/go.mod     https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/go/go.mod
-curl --create-dirs -o scalars/scalars.go https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/go/scalars.go
+curl --create-dirs -o scalars/go.mod     https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/go/go.mod
+curl --create-dirs -o scalars/scalars.go https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/go/scalars.go
 go mod edit -require=scalars@v0.0.0 -replace=scalars=./scalars
 go mod tidy
 ```
@@ -80,7 +80,7 @@ _, err := scalars.Phone.Validate("4155552671")  // err.Error() is the type's err
 **Rust** (1.80 or newer, needs the `regex` and `serde_json` crates)
 
 ```sh
-curl -o src/scalars.rs https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/rust/scalars.rs
+curl -o src/scalars.rs https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/rust/scalars.rs
 cargo add regex serde_json
 ```
 
@@ -95,7 +95,7 @@ let err = scalars::PHONE.validate("4155552671"); // Err(ScalarError): displays t
 **Postgres** (16 or newer, plain SQL, no extensions, so it runs on managed hosts too)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.12.0/dist/postgres/scalars.sql
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/postgres/scalars.sql
 psql -v ON_ERROR_STOP=1 -1 -f scalars.sql  # creates the scalars schema in one transaction; run it again to upgrade
 ```
 
@@ -127,7 +127,7 @@ To translate a single value's error, key your catalogue by the type's name and t
 
 ## Models: check a whole payload
 
-A form or request body has several fields, some with settings (`length`, `values`), some nested. Write them once as data, then check a payload against a model. Same file, same rules, same errors in all four languages.
+A form or request body has several fields, some with settings (`max`, `values`), some nested. Write them once as data, then check a payload against a model. Same file, same rules, same errors in all four languages.
 
 Always three levels: domain → model → field. A field is a type name, an embedded model, or `{ "type": …, ...settings }`, which includes a link to another model (`{ "type": "link", "to": "auth:user" }`).
 
@@ -139,7 +139,7 @@ Always three levels: domain → model → field. A field is a type name, an embe
   "billing": {
     "address": {
       "$kind": "embedded",
-      "street": { "type": "string", "length": 200 },
+      "street": { "type": "string", "max": 200 },
       "country": "country"
     },
     "invoice": {
@@ -249,7 +249,7 @@ Python returns a `dict`, TypeScript a `Map`, Go a `map[string]Field` and Rust a 
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `type_name` (TS `typeName`, Go `TypeName`) | A type's canonical name, `array`, `link`, or an embedded model's full name (`billing:address`).                    |
 | `nullable`                              | Whether the field may be missing or `null`.                                                                           |
-| `settings`                              | The settings that apply, those copied from another field included: `length`, `precision`, `scale`, `fractional_seconds`, `values`. One nobody wrote is absent, not filled in with its default (that's in `$meta.params`). |
+| `settings`                              | The settings that apply, those copied from another field included: `precision`, `scale`, `fractional_seconds`, `values` and the [limits](#limits) by their exact names (`max_length`, `gt`, …). One nobody wrote is absent, not filled in with its default (that's in `$meta.params`). |
 | `items`                                 | An `array`'s entry, a field like this one; otherwise `null`.                                                          |
 | `to`, `many`, `one`                     | A `link`'s target, by full name, and its kind; otherwise `null` (`""` in Go), `false`, `false`.                       |
 
@@ -276,12 +276,12 @@ A virtual model describes a payload that isn't a record. It can copy the rules o
 ```json
 {
   "auth": {
-    "user": { "email": "email", "name": { "type": "string", "length": 80 } },
+    "user": { "email": "email", "name": { "type": "string", "max": 80 } },
     "sign_up": {
       "$kind": "virtual",
       "email": "user.email",
       "name": "user.name",
-      "password": { "type": "string", "length": 200 },
+      "password": { "type": "string", "max": 200 },
       "accepts_terms": "boolean"
     }
   }
@@ -328,7 +328,7 @@ A top-level `"$db"`, one on a model and one on a field written as an object are 
 
 | Setting              | Rule                                                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `length`             | At most this many characters (code points).                                                                                                       |
+| `gt`, `gte`, `lt`, `lte`, `min`, `max` | See [Limits](#limits). |
 | `values`             | Exactly one of the listed strings (required on `enum`).                                                                                           |
 | `precision`, `scale` | Fits Postgres `numeric(p, s)`: extra fraction digits are fine (Postgres rounds), too many integer digits are not. The value comes back unchanged. |
 | `nullable`           | `null` or a missing key is accepted only when `true`.                                                                                             |
@@ -336,10 +336,36 @@ A top-level `"$db"`, one on a model and one on a field written as an object are 
 | `to`, `many`, `one`  | On `link`: see [Links](#links).                                                                                                                   |
 | `fractional_seconds` | Accepted, not checked: Postgres rounds and never refuses.                                                                                         |
 
+#### Limits
+
+A number is limited by its value, anything that has a size by how much of it there is:
+
+```json
+"price": { "type": "decimal", "precision": 10, "scale": 2, "gt": "0", "lte": "9999.99" },
+"qty":   { "type": "int32", "gte": 1 },
+"title": { "type": "string", "min": 1, "max": 80 },
+"tags":  { "type": "array", "items": "string", "max": 10 }
+```
+
+| Fields            | Write        | Its exact name and error code | English message                                              |
+| ----------------- | ------------ | ----------------------------- | ------------------------------------------------------------ |
+| numbers           | `gt`, `gte`  | the same                      | `Must be more than {limit}.`, `Must be at least {limit}.`    |
+| numbers           | `lt`, `lte`  | the same                      | `Must be less than {limit}.`, `Must be at most {limit}.`     |
+| `string`, `text`  | `min`, `max` | `min_length`, `max_length`    | `At least {limit} characters.`, `At most {limit} characters.` |
+| `array`           | `min`, `max` | `min_items`, `max_items`      | `At least {limit} items.`, `At most {limit} items.`          |
+| `object`          | `min`, `max` | `min_keys`, `max_keys`        | `At least {limit} keys.`, `At most {limit} keys.`            |
+
+- A limit on a number is written as the field's values are: `"9999.99"` for a `decimal`, `1` for an `int32`. Types that travel as text (`int64`, `uint64`, `decimal`, `decimal128`) also take a whole number up to 2^53 - 1. They're compared digit by digit, never through a floating-point number; `float32` is compared as 32 bits.
+- Characters are code points, counted after cleaning. `min` and `max` are at least 1.
+- With a `precision`, Postgres rounds before it looks at a limit. `gt` and `lt` look at the rounded value too: with `scale` 2, `0.001` isn't more than 0, since it would be kept as 0.00. `gte` and `lte` look at what was sent, so `0.994` is over `"lte": "0.99"`, though a column would round it and take it. That's the one place where `validate` is stricter.
+- A field copied from another takes its limits and can change each; `gt` then replaces a copied `gte`.
+
 Loading the file refuses:
 
-- a setting the type doesn't list, like `length` on `text` or `precision` on `float64`;
+- a setting the type doesn't list, like `max` on `int32` or `precision` on `float64`;
 - `scale` without `precision`;
+- `gt` with `gte`, or `lt` with `lte`;
+- a limit that isn't a value of the field's type, is finer than its `scale`, or leaves no value at all (`"min": 5, "max": 3`, `"gt": 5, "lt": 6` on an `int32`);
 - `values` entries that aren't strings, repeat, or aren't already clean (the type must return each one unchanged).
 
 ### Errors
@@ -353,13 +379,14 @@ Each problem is `{ pointer, code, params, message }`: an RFC 6901 JSON Pointer i
 | `not_object`      |                              | `Must be an object.`                                        |
 | `not_list`        |                              | `Must be a list.`                                           |
 | a reason          | `type`                       | the type's own `error` text                                 |
-| `too_long`        | `type`, `max`                | `At most {max} characters.`                                 |
+| `too_long`        | `type`, `max`                | `At most {max} characters.` (the type's own length)         |
+| a [limit](#limits) | `type`, `limit`             | see [Limits](#limits)                                       |
 | `not_allowed`     | `type`, `values`             | `Must be one of: {values}.`                                 |
 | `too_many_digits` | `type`, `precision`, `scale` | `Too many digits for precision {precision}, scale {scale}.` |
 | `duplicate`       | `type`                       | `Listed twice.` (an id repeated in a `many` link)           |
 | `not_id`          | `type`                       | `Must be an id.` (a link given an object, a number, …)      |
 
-A field whose value fails its type reports the reason `validate` gives as its code: `wrong_kind`, `malformed`, `too_short`, `pattern`, `out_of_range`, `check` or `not_in_list` (the list and its order are `$meta.reasons`). The message rule is one: a code with a template in `$meta.errors` uses it, any other uses the type's `error`. So `too_long` reads `At most {max} characters.` whether the limit is the type's own (`char` given `"ab"`: `max` 1) or the field's `length`. Every problem on a type field carries `params.type`.
+A field whose value fails its type reports the reason `validate` gives as its code: `wrong_kind`, `malformed`, `too_short`, `pattern`, `out_of_range`, `check` or `not_in_list` (the list and its order are `$meta.reasons`). The message rule is one: a code with a template in `$meta.errors` uses it, any other uses the type's `error`. So `too_long`, for a type's own length, reads `At most {max} characters.` (`char` given `"ab"`: `max` 1). Every problem on a type field carries `params.type`.
 
 A bad models file raises `ModelsError` with the same shape, pointing into the file (`/billing/invoice/total/precision`). Its codes are `not_object`, `bad_name`, `type_name` (a model named like a type), `reserved` (a field named `id`, a model named `link`), `unresolved`, `alias`, `unknown_setting`, `bad_setting`, `missing_setting`, `conflicting_setting` (`many` with `one`), `misplaced` (a link under `items`), `not_embedded` (a table inside another model), `not_table` (a link to anything but a table), `virtual_stored` (a stored model using a virtual one) and `cycle`, plus `too_deep` for nesting past 64 levels. All the templates are in `$meta.errors` in `dist/scalars.json`.
 
@@ -472,7 +499,7 @@ One type in `dist/scalars.json` (shortened):
 - `schema` is the rule as plain JSON Schema. Its `pattern` reads the same in Go, Python, Rust, JS and Postgres (in Python, use `re.fullmatch`).
 - `normalize` lists cleanup steps to run on what a person typed _before_ checking it. Each step is defined in `$meta.normalize_steps`.
 - `primitive` is one of 16 basic types. It's all a language needs to choose a native type (`int64` → `int64` / `i64` / `int` / `bigint`).
-- `params` (on types like `string`, `decimal`, `enum`) lists the settings a field can take, like `length` or `values`. Each one is defined once in `$meta.params`.
+- `params` (on types like `string`, `decimal`, `enum`) lists the settings a field can take, like `max_length` or `values`. Each one is defined once in `$meta.params`; `written` is the word a models file uses for it, when that's another (`max`).
 - `examples.invalid` values break the rule in `schema` before any cleanup. A few become valid once `normalize` has run: `country` lists `"us"`, which `validate` turns into `"US"`.
 - `examples.db_invalid` holds values that pass the JSON rule but that only the database can reject, like `2026-02-30`.
 - `check` (on a few types) names a rule beyond the pattern, defined in `$meta.checks`: a check digit or a 64-bit range. `examples.check_invalid` holds values that match the pattern but fail it, like a barcode with a wrong last digit.
@@ -506,7 +533,7 @@ One type in `dist/scalars.json` (shortened):
 - **Postgres functions return NULL for NULL,** as Postgres functions do: `scalars.iban_reason(NULL)` is NULL, so `WHERE scalars.iban_reason(account) IS NOT NULL` lists the bad rows and leaves out the NULL ones.
 - **A field with settings needs more than the domain, because Postgres domains take no type modifiers.** `dist/scalars.json` says what to write; nothing is left to prose:
   - A setting in `postgres.typmods` goes in the column type, in list order, stopping at the first the field lacks. These are the settings Postgres rounds instead of refusing (`precision`, `scale`, `fractional_seconds`). With any of them, the column is the native type plus the domain's rule as a column CHECK: `{ "type": "decimal", "precision": 12, "scale": 2 }` is `numeric(12, 2) CHECK ("total" NOT IN ('NaN', 'Infinity', '-Infinity'))`, the CHECK being `domain_check` with `VALUE` replaced by the column. Postgres rounds before the CHECK runs, so such a column takes a little more than the domain does (a `uint64` with `precision` stores `1.5` as `2`): run `validate` first.
-  - A setting in `postgres.checks` is a column CHECK on top of the column, `{setting}` replaced by its value: `{ "type": "string", "length": 200 }` is `scalars.string CHECK (char_length("name") <= 200)`. It isn't `varchar(200)` because varchar cuts a value that is too long only by trailing spaces instead of refusing it.
+  - A setting in `postgres.checks` is a column CHECK on top of the column, `{setting}` replaced by its value: `{ "type": "string", "max": 200 }` has the setting `max_length` and is `scalars.string CHECK (char_length("name") <= 200)`; `{ "type": "int32", "gte": 1 }` is `scalars.int32 CHECK ("qty" >= '1'::integer)`. It isn't `varchar(200)` because varchar cuts a value that is too long only by trailing spaces instead of refusing it.
   - With neither, the column is `domain`. `nullable: false` (the default) adds `NOT NULL`.
   - `enum` has no domain: `CREATE TYPE <name> AS ENUM (<values>)` and use that type.
 - **Upgrade Postgres by running `scalars.sql` again.** It replaces every function and each domain's CHECK, and keeps the domains themselves. New values meet the new rules; rows already stored are not rechecked.

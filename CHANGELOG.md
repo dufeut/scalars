@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0 — 2026-12-29
+
+### Added
+- **Limits on a number's value:** `gt`, `gte`, `lt` and `lte`, on every number type. `{ "type": "decimal", "gt": "0", "lte": "9999.99" }`. Numbers that travel as text are compared digit by digit in all languages.
+- **Limits on how much there is:** `min` and `max` count the characters of a `string` or `text`, the items of an `array`, the keys of an `object`. Each has an exact name (`max_length`, `max_items`, `max_keys`, …), which `fields()`, `$meta.params` and `postgres.checks` use and which is also its error code.
+- A limit no value can meet is refused when the file loads.
+- `scalars.count_keys(jsonb)` in Postgres, for the checks on keys.
+- `$meta.params.<name>.written`: the word a models file uses, when it isn't the setting's own name.
+
+### Changed (breaking)
+- **`length` is gone:** write `max`. A longer value now reports `max_length` with `params.limit`; `too_long` with `params.max` is only for a type's own length.
+- `Field.settings` of an array may hold settings. In Go and Rust a limit is a value of the field's type.
+
 ## 0.12.0 — 2026-12-28
 
 ### Added
