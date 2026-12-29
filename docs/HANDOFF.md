@@ -121,6 +121,8 @@ The 0.8.0 review's deferred minors were fixed in 0.8.1. Nothing is left. Models 
 
 ## History
 
+- 0.13.0 (2026-12-29): limits, above. Built inline from a plan in five tasks, 56 planted mistakes caught by the shared cases, then a fresh whole-branch review: Python refused a whole number past 2^53 as a float limit, and Python and Rust worded such limits differently (both fixed). Deferred: a copy whose `scale` breaks both limits reports the same problem twice; `gt` at the largest double loads though nothing meets it; small text errors in the README and `scalar.yaml`.
+
 - 0.12.0 (2026-12-28): kinds, `$db`, lowercase emails, above. Built inline from a plan in six tasks, a bug planted in the reference and in each engine and caught by a shared case, one more caught only by the fuzzer; then a fresh whole-branch review (no Critical or Important; 10,000 mistake-heavy files without a difference). Its findings on `typed_pattern` were fixed. The plan is in git history (`docs/superpowers/plans/2026-12-28-kinds-and-lowercase-emails.md`, removed in the commit that recorded it here).
 
 - Postgres columns with settings (2026-12-07): above. Built inline, no plan; the proposal came from a scalars-gui session.

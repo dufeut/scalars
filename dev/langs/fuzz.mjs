@@ -54,7 +54,7 @@ const isTextNumber = (t) => isNumber(t) && t.schema.type === "string";
 
 /** A number of type `t` for a limit, often small, sometimes at an end of the type; on the scale's steps, mostly. */
 function number(t, { scale = 0, precision } = {}) {
-    if (isFloat(t) || t.schema.type === "number") return pick([0.1, -0.1, 0.30000000000000004, 1.5, -2.5, 3, 1e21, 1e-7, 123456.789, 16777217, 0]);
+    if (isFloat(t) || t.schema.type === "number") return pick([0.1, -0.1, 0.30000000000000004, 1.5, -2.5, 3, 1e21, 1e-7, 123456.789, 16777217, 0, 2 ** 53, -(2 ** 60), 12345678901234567000]);
     const least = t.schema.minimum ?? (t.name === "uint64" ? 0 : -Infinity);
     const small = Math.max(int(-12, 12), least);
     if (!isTextNumber(t)) return chance(0.1) ? pick([t.schema.minimum, t.schema.maximum]) : small;
@@ -89,7 +89,9 @@ function nearLimit(t, written) {
     if (t.schema.type === "integer") return limit + int(-1, 1);
     if (t.schema.type === "number") {
         const v = pick([limit, limit * (1 + 2 ** -30), limit * (1 - 2 ** -30), limit + 0.5, -limit]);
-        return Number.isInteger(v) ? v + 0.25 : v;
+        // Python returns a whole float as 3.0, which the cases can't write: none below 2^53, where JSON has whole numbers.
+        const moved = Number.isInteger(v) ? v + 0.25 : v;
+        return Number.isSafeInteger(moved) ? 0.25 : moved;
     }
     const text = String(limit);
     if (!t.schema.pattern.includes("\\.")) return pick([text, "0" + text, String(BigInt(text) + BigInt(int(-1, 1)))].filter((v) => new RegExp(t.schema.pattern).test(v)).concat(text));

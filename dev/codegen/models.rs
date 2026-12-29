@@ -353,9 +353,9 @@ fn limit_of(kind: Kind, value: &Value) -> Option<Value> {
             if is_single && (single.is_infinite() || (single == 0.0) != (f == 0.0)) {
                 return None;
             }
-            // A whole number is kept as one (3.0 is 3), and never as -0.
+            // A whole number is kept as one (3.0 is 3), and never as -0; past 2^53 it's the double it is read as.
             let whole = model_int(&clean).filter(|n| (-MAX_SAFE..=MAX_SAFE).contains(n));
-            Some(whole.map_or(clean, Value::from))
+            Some(whole.map_or_else(|| Value::from(f), Value::from))
         }
         _ => Some(clean),
     }

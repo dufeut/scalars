@@ -142,6 +142,16 @@ fn steps(names: &[&str], fails: &mut Vec<String>) -> Vec<Step> {
 }
 
 /// Problems as the cases write them, through the library's own JSON conversion.
+/// An expected value with its whole numbers past 2^53 as floats: JSON.stringify writes such a double in full.
+fn doubles(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => o.iter().map(|(k, x)| (k.clone(), doubles(x))).collect(),
+        Value::Array(a) => a.iter().map(doubles).collect(),
+        Value::Number(n) if !n.is_f64() => n.as_f64().filter(|f| f.abs() >= 9007199254740992.0).map_or_else(|| v.clone(), Value::from),
+        _ => v.clone(),
+    }
+}
+
 fn problems_json(problems: &[Problem]) -> Value {
     problems.iter().map(Value::from).collect()
 }
@@ -220,7 +230,7 @@ fn check_models(cases: &Value, fails: &mut Vec<String>) -> (f64, String) {
                 for (model, want) in c["fields"].as_object().into_iter().flatten() {
                     let fields = set.get(model).unwrap().fields();
                     let got: Map<String, Value> = fields.iter().map(|(k, f)| (k.clone(), Value::from(f))).collect();
-                    if Value::Object(got.clone()) != *want {
+                    if Value::Object(got.clone()) != doubles(want) {
                         fails.push(format!("{what}: fields of {model} are {got:?}, want {want}"));
                     }
                 }
@@ -229,7 +239,7 @@ fn check_models(cases: &Value, fails: &mut Vec<String>) -> (f64, String) {
             (Err(e), true) => fails.push(format!("{what}: refused: {e}")),
             (Err(e), false) => {
                 let got = problems_json(&e.problems);
-                if got != c["problems"] {
+                if got != doubles(&c["problems"]) {
                     fails.push(format!("{what}: problems {got}, want {}", c["problems"]));
                 }
                 check_text(&what, &e.problems, &e, fails);
@@ -270,7 +280,7 @@ fn check_models(cases: &Value, fails: &mut Vec<String>) -> (f64, String) {
             Err(e) if ok => fails.push(format!("{what}: refused: {e}")),
             Err(e) => {
                 let got = problems_json(&e.problems);
-                if got != c["problems"] {
+                if got != doubles(&c["problems"]) {
                     fails.push(format!("{what}: problems {got}, want {}", c["problems"]));
                 }
                 check_text(&what, &e.problems, &e, fails);

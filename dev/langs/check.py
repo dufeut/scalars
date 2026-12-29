@@ -161,8 +161,17 @@ def shape(problems):
     return json.dumps([p._asdict() for p in problems], sort_keys=True)
 
 
-def want(problems):
-    return json.dumps(problems, sort_keys=True)
+def doubles(v):
+    """An expected value with its whole numbers past 2^53 as floats: JSON.stringify writes such a double in full."""
+    if isinstance(v, dict):
+        return {k: doubles(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [doubles(x) for x in v]
+    return float(v) if type(v) is int and abs(v) > 2**53 - 1 else v
+
+
+def want(expected):
+    return json.dumps(doubles(expected), sort_keys=True)
 
 
 def field_json(f):
@@ -194,7 +203,7 @@ for c in cases["models"]["load"]:
     for name, wanted in c.get("fields", {}).items() if c["ok"] else ():
         got = {k: field_json(f) for k, f in loaded.get(name).fields().items()}
         # Compared as JSON text: a setting written 12.0 must come back as the integer 12.
-        if list(got) != sorted(got) or json.dumps(got, sort_keys=True) != json.dumps(wanted, sort_keys=True):
+        if list(got) != sorted(got) or json.dumps(got, sort_keys=True) != want(wanted):
             fails.append(f"models.load {c['name']}: fields of {name} are {got}, want {wanted}")
 
 
@@ -228,7 +237,7 @@ for c in cases["models"]["validate"]:
     else:
         if not c["ok"]:
             fails.append(f"models.validate {c['name']}: passed, want problems {want(c['problems'])}")
-        elif json.dumps(out, sort_keys=True) != json.dumps(c["out"], sort_keys=True):
+        elif want(out) != want(c["out"]):  # doubles on both sides: an `any` field returns a long whole number as given
             fails.append(f"models.validate {c['name']}: out {json.dumps(out)}, want {json.dumps(c['out'])}")
     if not c.get("patch") and m.is_valid(c["in"]) != c["ok"]:
         fails.append(f"models.validate {c['name']}: is_valid disagrees with ok")

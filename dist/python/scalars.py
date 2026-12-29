@@ -553,14 +553,15 @@ def _limit_of(t: Scalar[_Any], value: _Any) -> _Any:
             return None
         value = _b.str(_b.int(value))
     r = t._check(value)
-    if _b.isinstance(r, _Failure) or r != value:
+    # Only text is cleaned; a float type rounds a whole number past 2^53 to a double, as every JSON parser does.
+    if _b.isinstance(r, _Failure) or (t._kind == "text" and r != value):
         return None
     if t.name == _SINGLE:
         f = _single(r)
         if not _math.isfinite(f) or (f == 0) != (r == 0):
             return None
-    if _b.isinstance(r, _b.float) and r.is_integer() and _b.abs(r) < 1e21:
-        return _b.int(r)  # as JavaScript writes it: an integral float (3.0) is the integer it holds, and never -0
+    if _b.isinstance(r, _b.float) and r.is_integer() and _b.abs(r) <= _SAFE:
+        return _b.int(r)  # an integral float (3.0) is the integer it holds, and never -0
     return r
 
 
