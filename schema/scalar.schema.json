@@ -49,7 +49,7 @@
                 },
                 "params": {
                     "type": "object",
-                    "description": "Settings a field of a type can take (like a length), defined once. A type lists the ones it accepts in params.",
+                    "description": "Settings a field of a type can take (like a highest value), defined once. A type lists the ones it accepts in params.",
                     "propertyNames": {
                         "pattern": "^[a-z][a-z0-9_]*$"
                     },
@@ -57,7 +57,8 @@
                         "type": "object",
                         "required": ["type", "description", "level"],
                         "properties": {
-                            "type": { "enum": ["integer", "boolean", "array", "string"] },
+                            "type": { "enum": ["integer", "boolean", "array", "string", "value"], "description": "value: a value of the field's own type." },
+                            "written": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The word a models file uses, when it isn't the setting's own name. Unique among the settings of one type." },
                             "minimum": { "type": "integer" },
                             "maximum": { "type": "integer" },
                             "minItems": { "type": "integer" },

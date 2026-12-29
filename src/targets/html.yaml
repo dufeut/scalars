@@ -18,7 +18,7 @@ string:
   attrs:
     type: text
   element: input
-  note: Set maxlength from the length attribute.
+  note: Set minlength and maxlength from min_length and max_length. The browser counts UTF-16 units, so an emoji counts twice.
 text:
   attrs: null
   element: textarea

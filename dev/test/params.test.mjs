@@ -10,7 +10,8 @@ const { scalars } = build(root);
 const { types, $meta } = scalars;
 
 test("params are defined once in $meta", () => {
-    assert.deepEqual(Object.keys($meta.params).sort(), ["fractional_seconds", "length", "nullable", "precision", "scale", "values"]);
+    assert.deepEqual(Object.keys($meta.params).sort(), [
+        "fractional_seconds", "gt", "gte", "lt", "lte", "max_items", "max_keys", "max_length", "min_items", "min_keys", "min_length", "nullable", "precision", "scale", "values"]);
     for (const [name, def] of Object.entries($meta.params)) {
         assert.ok(def.type && def.description, `${name} has type and description`);
         assert.ok(!("sql" in def), `${name} carries no Postgres spelling`);
@@ -28,9 +29,12 @@ test("each type lists only names that $meta defines", () => {
 test("params land on the right types", () => {
     const by = {};
     for (const t of Object.values(types)) if (t.params) by[t.name] = t.params;
+    const limits = ["gt", "gte", "lt", "lte"];
     assert.deepEqual(by, {
-        string: ["length"],
-        decimal: ["precision", "scale"], decimal128: ["precision", "scale"], uint64: ["precision", "scale"],
+        string: ["min_length", "max_length"], text: ["min_length", "max_length"],
+        array: ["min_items", "max_items"], object: ["min_keys", "max_keys"],
+        ...Object.fromEntries(["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "float32", "float64", "port", "unix_time"].map((t) => [t, limits])),
+        decimal: ["precision", "scale", ...limits], decimal128: ["precision", "scale", ...limits], uint64: ["precision", "scale", ...limits],
         time_local: ["fractional_seconds"], time: ["fractional_seconds"], date_time: ["fractional_seconds"],
         date_time_local: ["fractional_seconds"], duration: ["fractional_seconds"],
         enum: ["values"],

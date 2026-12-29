@@ -37,7 +37,7 @@
                 },
                 "params": {
                     "type": "object",
-                    "description": "Every setting a field can take (length, precision, values, ...), defined once. A type's params lists the ones it accepts; nullable applies to every type.",
+                    "description": "Every setting a field can take (max_length, precision, values, ...), defined once. A type's params lists the ones it accepts; nullable applies to every type.",
                     "additionalProperties": { "type": "object", "required": ["type", "description"] }
                 },
                 "postgres_attrs": {

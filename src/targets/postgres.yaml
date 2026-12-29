@@ -32,10 +32,29 @@ $defs:
       description: Name of the generated enum type, unique per schema.
   # How each core setting reaches a column, in the order Postgres takes type modifiers. A typmod goes in the column type,
   # type(v1, v2, ...), because Postgres rounds there instead of refusing. A check is a column CHECK over VALUE with
-  # {setting} replaced by its value; length is one because varchar(n) cuts trailing spaces instead of refusing them.
+  # {setting} replaced by its value; max_length is one because varchar(n) cuts trailing spaces instead of refusing them.
+  # {type} is the column's own type, filled in by the build: without it Postgres would compare a real 0.1 with a double.
   params:
-    length:
-      check: char_length(VALUE) <= {length}
+    min_length:
+      check: char_length(VALUE) >= {min_length}
+    max_length:
+      check: char_length(VALUE) <= {max_length}
+    min_items:
+      check: jsonb_array_length(VALUE) >= {min_items}
+    max_items:
+      check: jsonb_array_length(VALUE) <= {max_items}
+    min_keys:
+      check: scalars.count_keys(VALUE) >= {min_keys}
+    max_keys:
+      check: scalars.count_keys(VALUE) <= {max_keys}
+    gt:
+      check: VALUE > '{gt}'::{type}
+    gte:
+      check: VALUE >= '{gte}'::{type}
+    lt:
+      check: VALUE < '{lt}'::{type}
+    lte:
+      check: VALUE <= '{lte}'::{type}
     precision:
       typmod: true
     scale:
@@ -75,7 +94,7 @@ _bytes:
   type: bytea
 string:
   type: varchar
-  note: varchar and text are the same storage; the length is a constraint, not an optimization.
+  note: varchar and text are the same storage; a longest length is a constraint, not an optimization.
 text:
   type: text
 boolean:
@@ -95,7 +114,7 @@ decimal:
 object:
   note: json keeps the input text and key order verbatim; jsonb normalizes it and is the indexable one.
 array:
-  note: A native array (text[]) is the alternative when every element shares one scalar type.
+  note: A native array (text[]) is the alternative when every element shares one scalar type; count its items with cardinality.
 enum:
   type: enum
   note: Requires a named type created up front; Postgres rejects an inline unnamed enum.

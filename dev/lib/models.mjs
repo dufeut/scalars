@@ -106,12 +106,13 @@ function catalogue(scalars) {
     let c = catalogues.get(scalars);
     if (c) return c;
     const aliases = new Map();
-    const settings = new Map();
+    const settings = new Map(); // type → the word a file writes → the setting's name
+    const rules = paramRules(scalars.$meta);
     for (const t of Object.values(scalars.types)) {
         for (const a of t.aliases ?? []) aliases.set(a, t.name);
-        settings.set(t.name, modelOf(t).params);
+        settings.set(t.name, new Map(modelOf(t).params.map((p) => [rules[p].written, p])));
     }
-    c = { aliases, settings, rules: paramRules(scalars.$meta) };
+    c = { aliases, settings, rules };
     catalogues.set(scalars, c);
     return c;
 }
@@ -272,15 +273,17 @@ export function loadModels(data, scalars) {
         const base = ref.kind === "field" ? ref.target.field
             : ref.kind === "link" ? { kind: "link", to: null, many: false, one: false, nullable: false }
             : ref.kind === "model" ? { kind: "model", model: ref.target.name, nullable: false }
-            : ref.type.name === "array" ? { kind: "array", items: null, nullable: false }
+            : ref.type.name === "array" ? { kind: "array", items: null, settings: {}, nullable: false }
             : { kind: "type", type: ref.type.name, settings: {}, nullable: false };
         const link = base.kind === "link";
         // A list of links is `many: true`, never an array of links.
         if (link && v.up) { report(pathOf(v), "misplaced"); v.failed = true; return; }
         const type = base.kind === "type" ? types[base.type] : null;
-        const allowed = type ? cat.settings.get(base.type) : base.kind === "array" ? ["items"] : link ? LINK_SETTINGS : [];
+        // The settings by the word a file writes for each: `max` is max_length on text and max_items on a list.
+        const named = type ? cat.settings.get(base.type) : base.kind === "array" ? cat.settings.get("array") : new Map();
+        const taken = (key) => named.has(key) || (base.kind === "array" && key === "items") || (link && LINK_SETTINGS.includes(key));
         const written = isObject(raw) ? raw : {};
-        const settings = type ? { ...base.settings } : null;
+        const settings = base.settings ? { ...base.settings } : null;
         let { nullable, items, to, many, one } = base;
         let failed = false;
         const before = problems.length;
@@ -292,8 +295,8 @@ export function loadModels(data, scalars) {
         else if (ref.kind === "model" && used.kind === "table") report(pathOf(v), "not_embedded");
         for (const key of Object.keys(written)) {
             if (key === "type" || (key === DB_KEY && !v.up)) continue;
-            if (key === "nullable") { if (checkSetting(null, v, key)) nullable = written[key]; }
-            else if (!allowed.includes(key)) report(pathOf(v, key), "unknown_setting");
+            if (key === "nullable") { nullable = checkSetting(null, v, key) ?? nullable; }
+            else if (!taken(key)) report(pathOf(v, key), "unknown_setting");
             else if (key === "items") { if (v.items.failed) failed = true; else items = v.items.field; }
             else if (key === "to") to = linkTarget(v) ?? to;
             else if (link) {
@@ -301,15 +304,31 @@ export function loadModels(data, scalars) {
                 else if (key === "many") many = written[key];
                 else one = written[key];
             }
-            // A list setting (`values`) is copied, so the loaded models never alias the caller's data.
-            else if (checkSetting(type, v, key)) settings[key] = Array.isArray(written[key]) ? [...written[key]] : written[key];
+            else {
+                const name = named.get(key);
+                const value = checkSetting(type, v, key, name);
+                if (value === undefined) continue;
+                settings[name] = value;
+                // A copy that writes `gt` leaves out the `gte` it would have copied, and so on.
+                if (name in TWINS && !Object.hasOwn(written, TWINS[name])) delete settings[TWINS[name]];
+            }
         }
         // A written setting counts as present even when its value was refused, so it isn't also reported missing.
         const has = (key) => Object.hasOwn(written, key) || (settings !== null && Object.hasOwn(base.settings, key));
         if (base.kind === "array" && items === null && !has("items")) report(pathOf(v), "missing_setting", { setting: "items" });
         if (type?.name === "enum" && !has("values")) report(pathOf(v), "missing_setting", { setting: "values" });
-        if (allowed.includes("scale") && has("scale") && !has("precision")) report(pathOf(v, "scale"), "missing_setting", { setting: "precision" });
+        if (named.has("scale") && has("scale") && !has("precision")) report(pathOf(v, "scale"), "missing_setting", { setting: "precision" });
         if (link && to === null && !has("to")) report(pathOf(v), "missing_setting", { setting: "to" });
+        for (const [open, closed] of [["gt", "gte"], ["lt", "lte"]]) {
+            if (named.has(open) && Object.hasOwn(written, open) && Object.hasOwn(written, closed)) report(pathOf(v, closed), "conflicting_setting", { setting: open });
+        }
+        // Judged on the result too, and only once each setting is right by itself.
+        if (settings && !failed && problems.length === before) {
+            for (const [low, high] of COUNTS) if (settings[low] > settings[high]) report(pathOf(v, Object.hasOwn(written, "max") ? "max" : "min"), "bad_setting");
+            // A limit no value can meet: on whichever setting written here makes it so.
+            const wrong = type ? badLimits(type, settings) : [];
+            for (const keys of wrong) report(pathOf(v, keys.find((k) => Object.hasOwn(written, k))), "bad_setting");
+        }
         // Judged on the result, and reported on whichever of the two is written here (`one` if both are).
         if (many && one) {
             if (Object.hasOwn(written, "one")) report(pathOf(v, "one"), "conflicting_setting", { setting: "many" });
@@ -317,7 +336,7 @@ export function loadModels(data, scalars) {
         }
         if (failed || problems.length > before) { v.failed = true; return; }
         v.field = type ? { kind: "type", type: base.type, settings, nullable }
-            : base.kind === "array" ? { kind: "array", items, nullable }
+            : base.kind === "array" ? { kind: "array", items, settings, nullable }
             : link ? { kind: "link", to, many, one, nullable }
             : { kind: "model", model: base.model, nullable };
         // Once per written `values`: copies share the array.
@@ -352,10 +371,18 @@ export function loadModels(data, scalars) {
         return null;
     }
 
-    /** Checks the value v's `key` holds against its `$meta.params` rule; reports and returns false when refused. */
-    function checkSetting(type, v, key) {
-        const rule = cat.rules[key];
+    /**
+     * Checks the value v's `key` holds against the `$meta.params` rule of the setting `name`: the value to keep (a list
+     * is copied, so the loaded models never alias the caller's data), or undefined once reported.
+     */
+    function checkSetting(type, v, key, name = key) {
+        const rule = cat.rules[name];
         const value = v.raw[key];
+        if (rule.kind === "value") {
+            const limit = limitOf(type, value);
+            if (limit === undefined) report(pathOf(v, key), "bad_setting");
+            return limit;
+        }
         let ok;
         if (rule.kind === "boolean") ok = typeof value === "boolean";
         else if (rule.kind === "integer") {
@@ -373,11 +400,11 @@ export function loadModels(data, scalars) {
                     if (r?.ok && r.value === entry && fits && !seen.has(entry)) seen.add(entry);
                     else { report(pathOf(v, key, i), "bad_setting"); ok = false; }
                 });
-                return ok;
+                return ok ? [...value] : undefined;
             }
         } else throw new Error(`Setting "${key}" has unknown kind "${rule.kind}"`);
         if (!ok) report(pathOf(v, key), "bad_setting");
-        return ok;
+        return ok ? value : undefined;
     }
 
     // 4. Nesting depth: the longest chain of levels, where each model and each `items` is one level (acyclic now:
@@ -436,6 +463,153 @@ export function loadModels(data, scalars) {
     }
     const all = [...byName.keys()].sort(compareText);
     return { ok: true, models: { all, get } };
+}
+
+/** The other limit on the same side, which a field can't have as well. */
+const TWINS = { gt: "gte", gte: "gt", lt: "lte", lte: "lt" };
+/** The pairs of settings that count something: the fewest, the most. */
+const COUNTS = [["min_length", "max_length"], ["min_items", "max_items"], ["min_keys", "max_keys"]];
+const isText = (type) => type.schema.type === "string";
+/** Whether a number type has whole values only; one that travels as text has a point in its pattern if not. */
+const isWhole = (type) => (isText(type) ? !type.schema.pattern.includes("\\.") : type.schema.type === "integer");
+/** A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one. */
+const SINGLE = "float32";
+
+/** A `gt`, `gte`, `lt` or `lte` as kept: a clean value of `type`, or undefined when it isn't one. */
+function limitOf(type, value) {
+    // A type that travels as text also takes a whole number, as long as every JSON parser reads it alike.
+    if (isText(type) && typeof value === "number") {
+        if (!Number.isSafeInteger(value)) return undefined;
+        value = String(value);
+    }
+    const r = validate(type, value);
+    if (!r.ok || r.value !== value) return undefined;
+    if (type.name === SINGLE && (!Number.isFinite(Math.fround(value)) || (Math.fround(value) === 0) !== (value === 0))) return undefined;
+    return value === 0 ? 0 : value; // never -0
+}
+
+/** Compares two numbers written as `-?[0-9]+(\.[0-9]+)?` digit by digit: -1, 0 or 1. O(n), and never through a float. */
+export function compareNumbers(a, b) {
+    const x = numberParts(a);
+    const y = numberParts(b);
+    if (x.negative !== y.negative) return x.negative ? -1 : 1;
+    const size = x.whole.length - y.whole.length || compareText(x.whole, y.whole) || compareText(x.fraction, y.fraction);
+    return size === 0 ? 0 : (size < 0) === x.negative ? 1 : -1;
+}
+
+/** A number's sign and digits without the zeros that say nothing; a zero is never negative. */
+function numberParts(t) {
+    const [whole, fraction = ""] = (t[0] === "-" ? t.slice(1) : t).split(".");
+    let i = 0;
+    while (i < whole.length && whole[i] === "0") i++;
+    let n = fraction.length;
+    while (n > 0 && fraction[n - 1] === "0") n--;
+    const parts = { whole: whole.slice(i), fraction: fraction.slice(0, n) };
+    return { ...parts, negative: t[0] === "-" && parts.whole + parts.fraction !== "" };
+}
+
+/** R = round(t * 10^s), half away from zero, as whole-number text: what Postgres numeric(p, s) keeps, in units of 10^-s. */
+export function toUnits(t, s) {
+    const [whole, fraction = ""] = (t[0] === "-" ? t.slice(1) : t).split(".");
+    const all = whole + fraction;
+    const k = whole.length + s; // digits of R before any carry
+    if (k < 0) return "0";
+    const kept = all.slice(0, k).padEnd(k, "0");
+    return signed(t[0] === "-", k < all.length && all[k] >= "5" ? increment(kept) : kept);
+}
+
+/** Whole-number text without leading zeros; a zero has no sign. */
+function signed(negative, digits) {
+    let i = 0;
+    while (i < digits.length && digits[i] === "0") i++;
+    const clean = digits.slice(i);
+    return clean === "" ? "0" : negative ? "-" + clean : clean;
+}
+
+/** `digits` plus one. */
+function increment(digits) {
+    let i = digits.length - 1;
+    while (i >= 0 && digits[i] === "9") i--;
+    const zeros = "0".repeat(digits.length - 1 - i);
+    return i < 0 ? "1" + zeros : digits.slice(0, i) + String(Number(digits[i]) + 1) + zeros;
+}
+
+/** The whole number next to `t` (from toUnits), up or down. */
+export function nextUnit(t, up) {
+    if (t === "0") return up ? "1" : "-1";
+    const negative = t[0] === "-";
+    const digits = negative ? t.slice(1) : t;
+    if (negative !== up) return signed(negative, increment(digits));
+    let i = digits.length - 1;
+    while (digits[i] === "0") i--;
+    return signed(negative, digits.slice(0, i) + String(Number(digits[i]) - 1) + "9".repeat(digits.length - 1 - i));
+}
+
+/**
+ * The limits of a number field that no value can meet, each as the settings that may be to blame, most likely first. A
+ * type with steps (whole numbers, or decimals with a precision) has a first and a last value inside its limits, so
+ * those two are what must fit the type, and each other.
+ */
+function badLimits(type, settings) {
+    const { precision, scale = 0 } = settings;
+    const low = "gt" in settings ? "gt" : "gte";
+    const high = "lt" in settings ? "lt" : "lte";
+    const sides = [low, high].filter((k) => k in settings);
+    if (!sides.length) return [];
+    const both = sides.length === 2;
+    const pair = [high, low, "scale", "precision"];
+    const open = low === "gt" || high === "lt";
+    if (type.schema.type === "number") {
+        const as = type.name === SINGLE ? Math.fround : (v) => v;
+        return both && (as(settings[low]) > as(settings[high]) || (open && as(settings[low]) === as(settings[high]))) ? [pair] : [];
+    }
+    const whole = isWhole(type);
+    if (!whole && precision === undefined) {
+        const c = both ? compareNumbers(settings[low], settings[high]) : -1;
+        return c > 0 || (open && c === 0) ? [pair] : [];
+    }
+    const step = whole ? Math.min(scale, 0) : scale; // values are multiples of 10^-step
+    const wrong = [];
+    const ends = {};
+    for (const side of sides) {
+        const text = String(settings[side]);
+        let units = toUnits(text, step);
+        if (side === "gt" || side === "lt") units = nextUnit(units, side === "gt");
+        ends[side] = units;
+        // How long the end is in units of 10^-scale, as numeric(precision, scale) counts it.
+        const digits = units === "0" ? 0 : units.replace("-", "").length + scale - step;
+        const inType = !whole || validate(type, isText(type) ? units + "0".repeat(units === "0" ? 0 : -step) : Number(units)).ok;
+        if (!isMultiple(text, step) || (precision !== undefined && digits > precision) || !inType) wrong.push([side, "scale", "precision"]);
+    }
+    if (!wrong.length && both && compareNumbers(ends[low], ends[high]) > 0) wrong.push(pair);
+    return wrong;
+}
+
+/** Whether t is a multiple of 10^-s: only zeros past the digits toUnits keeps. */
+function isMultiple(t, s) {
+    const [whole, fraction = ""] = (t[0] === "-" ? t.slice(1) : t).split(".");
+    return /^0*$/.test((whole + fraction).slice(Math.max(0, whole.length + s)));
+}
+
+/** The limits in `settings` that the clean value `v` of `type` breaks. */
+function broken(type, settings, v) {
+    const out = [];
+    const count = (n, low, high) => {
+        if (n < settings[low]) out.push(low);
+        if (n > settings[high]) out.push(high);
+    };
+    if ("min_length" in settings || "max_length" in settings) count(codePoints(v), "min_length", "max_length");
+    if ("min_keys" in settings || "max_keys" in settings) count(Object.keys(v).length, "min_keys", "max_keys");
+    const { precision, scale = 0 } = settings;
+    // With a precision Postgres rounds first, so an open limit is held against the rounded value: 0.001 is more than 0,
+    // but is kept as 0.00. (A value within `gte` or `lte` can't be rounded out of it: the limit is a multiple too.)
+    const compare = !isText(type) ? (a, b) => (type.name === SINGLE ? Math.fround(a) - Math.fround(b) : a - b) : compareNumbers;
+    const open = precision === undefined ? compare : (a, b) => compareNumbers(toUnits(a, scale), toUnits(b, scale));
+    if ("gt" in settings && !(open(v, settings.gt) > 0)) out.push("gt");
+    if ("gte" in settings && !(compare(v, settings.gte) >= 0)) out.push("gte");
+    if ("lt" in settings && !(open(v, settings.lt) < 0)) out.push("lt");
+    if ("lte" in settings && !(compare(v, settings.lte) <= 0)) out.push("lte");
+    return out;
 }
 
 /**
@@ -569,6 +743,9 @@ function run(model, payload, first, partial) {
             if (!Array.isArray(value)) { report(at, "not_list"); continue; }
             const list = new Array(value.length);
             put(out, key, list);
+            const { min_items: least, max_items: most } = field.settings;
+            if (value.length < least) report(at, "min_items", { type: "array", limit: least });
+            if (value.length > most) report(at, "max_items", { type: "array", limit: most });
             for (let i = value.length - 1; i >= 0; i--) pending.push({ field: field.items, value: value[i], at: { up: at, seg: i }, out: list, key: i });
         } else if (field.kind === "link" && field.many) {
             // A list of ids: each entry a leaf, never null, compared after cleaning so no id is listed twice.
@@ -592,8 +769,8 @@ function run(model, payload, first, partial) {
             const type = types[field.type];
             const v = scalar(type, value, at);
             if (v === undefined) continue;
-            const { length, values, precision, scale = 0 } = field.settings;
-            if (length !== undefined && codePoints(v) > length) report(at, "too_long", { type: type.name, max: length });
+            const { values, precision, scale = 0 } = field.settings;
+            for (const name of broken(type, field.settings, v)) report(at, name, { type: type.name, limit: field.settings[name] });
             if (values !== undefined && !valueSets.get(values).has(v)) report(at, "not_allowed", { type: type.name, values: [...values] });
             if (precision !== undefined && !fitsNumeric(v, precision, scale)) report(at, "too_many_digits", { type: type.name, precision, scale });
             put(out, key, v);

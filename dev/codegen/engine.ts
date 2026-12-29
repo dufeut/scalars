@@ -172,9 +172,10 @@ function isPlainObject(v: unknown): boolean {
 
 type Kind = "text" | "integer" | "number" | "boolean" | "object" | "array" | "any";
 
-/** The limits of one setting in $meta.params; a limit it does not have is null. */
+/** The rule of one setting in $meta.params; a limit it does not have is null. */
 interface ParamRule {
-    readonly kind: "integer" | "boolean" | "array";
+    readonly kind: "integer" | "boolean" | "array" | "value"; // value: one of the field's own type
+    readonly written: string; // the word a models file uses for it
     readonly minimum: number | null;
     readonly maximum: number | null;
     readonly minItems: number | null;

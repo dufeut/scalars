@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../build.mjs";
-import { ID_FIELD, ID_TYPE, KINDS, NAME, REF, compareText, fieldsOf, fitsNumeric, isValidModel, loadModels, patchModel, problem, sortProblems, validateModel } from "../lib/models.mjs";
+import { ID_FIELD, ID_TYPE, KINDS, NAME, REF, compareNumbers, compareText, fieldsOf, fitsNumeric, isValidModel, loadModels, nextUnit, patchModel, problem, sortProblems, toUnits, validateModel } from "../lib/models.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { scalars } = build(root);
@@ -75,7 +75,7 @@ test("fields resolve where they are written", () => {
     const { models } = loadModels(caseNamed("ok_spec_example").data, scalars);
     const order = models.get("shop:order").fields;
     assert.deepEqual(order.get("bill_to"), { kind: "model", model: "billing:address", nullable: false });
-    assert.deepEqual(order.get("items"), { kind: "array", items: { kind: "model", model: "shop:line_item", nullable: false }, nullable: false });
+    assert.deepEqual(order.get("items"), { kind: "array", items: { kind: "model", model: "shop:line_item", nullable: false }, settings: {}, nullable: false });
     assert.deepEqual(order.get("status"), { kind: "type", type: "enum", settings: { values: ["draft", "sent", "paid"] }, nullable: false });
     const copied = loadModels(caseNamed("copied_ref_home_domain").data, scalars).models;
     assert.deepEqual(copied.get("shop:order").fields.get("x"), { kind: "model", model: "billing:address", nullable: false });
@@ -299,6 +299,24 @@ test("fitsNumeric agrees with exact arithmetic", () => {
     }
 });
 
+test("compareNumbers, toUnits and nextUnit agree with exact arithmetic", () => {
+    let seed = 11;
+    const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 1024) % n; };
+    const digits = (n) => Array.from({ length: n }, () => "00099123456789"[rand(14)]).join("");
+    const number = () => (rand(3) ? "" : "-") + digits(1 + rand(4)) + (rand(2) ? "." + digits(1 + rand(4)) : "");
+    const exact = (t) => { const [i, f = ""] = t.replace("-", "").split("."); return (t[0] === "-" ? -1n : 1n) * BigInt((i + f).padEnd(i.length + 6, "0")); }; // in units of 10^-6
+    for (let k = 0; k < 20000; k++) {
+        const [a, b] = [number(), number()];
+        assert.equal(compareNumbers(a, b), exact(a) < exact(b) ? -1 : exact(a) > exact(b) ? 1 : 0, `${a} ${b}`);
+        const s = rand(9) - 3;
+        const unit = 10n ** BigInt(6 - s);
+        const size = exact(a) < 0n ? -exact(a) : exact(a);
+        const r = (exact(a) < 0n ? -1n : 1n) * ((size * 2n + unit) / (unit * 2n));
+        assert.equal(toUnits(a, s), String(r), `${a} to scale ${s}`);
+        for (const up of [true, false]) assert.equal(nextUnit(String(r), up), String(r + (up ? 1n : -1n)), `after ${r}, ${up}`);
+    }
+});
+
 // The JSON Schema for models files checks shape and names only: what a type takes is the loader's job.
 const modelsSchema = JSON.parse(fs.readFileSync(path.join(root, "schema/models.schema.json"), "utf8"));
 const validateFile = async () => {
@@ -316,8 +334,8 @@ test("schema refuses bad names and unknown settings", async () => {
     for (const name of ["bad_domain_name", "dollar_key", "bad_field_name"]) assert.ok(!validate(caseNamed(name).data), name);
     assert.ok(!validate({ app: { user: { x: { type: "string", lenght: 3 } } } }), "a setting no type has");
     assert.ok(!validate({ app: { user: { x: { type: "string", $note: 1 } } } }), "a $ key in a field");
-    assert.ok(!validate({ app: { user: { x: { length: 3 } } } }), "no type");
-    assert.ok(!validate({ app: { user: { x: { type: "string", length: "3" } } } }), "a mistyped setting");
+    assert.ok(!validate({ app: { user: { x: { max: 3 } } } }), "no type");
+    assert.ok(!validate({ app: { user: { x: { type: "string", max: "3" } } } }), "a mistyped setting");
     assert.ok(!validate({ app: { user: { x: { type: "array", items: { type: "string", nullable: 1 } } } } }), "a nested bad setting");
     assert.ok(!validate({ app: { user: { x: "Not a ref" } } }), "a bad reference");
     assert.ok(!validate({ app: { "user-1": {} } }), "a bad model name");
@@ -332,7 +350,7 @@ test("schema refuses bad names and unknown settings", async () => {
 
 test("schema setting keys are the $meta.params keys plus items, to, many and one", () => {
     const keys = Object.keys(modelsSchema.$defs.settings.properties).filter((k) => k !== "type");
-    assert.deepEqual([...keys].sort(), [...Object.keys(scalars.$meta.params), "items", "to", "many", "one"].sort());
+    assert.deepEqual([...keys].sort(), [...new Set(Object.entries(scalars.$meta.params).map(([name, p]) => p.written ?? name)), "items", "to", "many", "one"].sort());
     assert.equal(new RegExp(modelsSchema.$defs.name.pattern).source, NAME.source);
     assert.equal(new RegExp(modelsSchema.$defs.reference.pattern).source, REF.source);
 });
@@ -340,7 +358,8 @@ test("schema setting keys are the $meta.params keys plus items, to, many and one
 test("schema settings have the $meta.params kinds and limits", () => {
     const props = modelsSchema.$defs.settings.properties;
     for (const [name, p] of Object.entries(scalars.$meta.params)) {
-        const s = props[name];
+        const s = props[p.written ?? name];
+        if (p.type === "value") { assert.equal(s.$ref, "#/$defs/limit", name); continue; }
         assert.equal(s.type, p.type, `${name}.type`);
         for (const k of ["minimum", "maximum", "minItems"]) assert.equal(s[k], p[k], `${name}.${k}`);
         if (p.type === "array") {
@@ -355,7 +374,9 @@ test("schema settings have the $meta.params kinds and limits", () => {
 test("schema refuses out-of-range settings and bad values entries", async () => {
     const validate = await validateFile();
     const field = (settings) => ({ app: { user: { x: { type: "string", ...settings } } } });
-    for (const [name, p] of Object.entries(scalars.$meta.params)) {
+    for (const [setting, p] of Object.entries(scalars.$meta.params)) {
+        const name = p.written ?? setting;
+        if (p.type === "value") for (const v of [true, null, [1], {}]) assert.ok(!validate(field({ [name]: v })), `${name} ${JSON.stringify(v)}`);
         if (p.minimum !== undefined) assert.ok(!validate(field({ [name]: p.minimum - 1 })), `${name} below minimum`);
         if (p.maximum !== undefined) assert.ok(!validate(field({ [name]: p.maximum + 1 })), `${name} above maximum`);
         if (p.type === "integer") assert.ok(!validate(field({ [name]: 1.5 })), `${name} not an integer`);

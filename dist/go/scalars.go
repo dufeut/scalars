@@ -1863,7 +1863,7 @@ const (
 	ReasonWrongKind Reason = "wrong_kind"
 	// ReasonMalformed: Text that isn't well-formed Unicode (a lone surrogate).
 	ReasonMalformed Reason = "malformed"
-	// ReasonTooLong: More code points than the type's maxLength (or a field's length).
+	// ReasonTooLong: More code points than the type's maxLength .
 	ReasonTooLong Reason = "too_long"
 	// ReasonTooShort: Fewer code points than the type's minLength.
 	ReasonTooShort Reason = "too_short"
@@ -1908,7 +1908,16 @@ const (
 
 // paramRules holds the limits of each setting in $meta.params.
 var paramRules = [...]paramRule{
-	{"length", "integer", 1, 10485760, 0, 0},
+	{"min_length", "integer", 1, 10485760, 0, 0},
+	{"max_length", "integer", 1, 10485760, 0, 0},
+	{"min_items", "integer", 1, 10485760, 0, 0},
+	{"max_items", "integer", 1, 10485760, 0, 0},
+	{"min_keys", "integer", 1, 10485760, 0, 0},
+	{"max_keys", "integer", 1, 10485760, 0, 0},
+	{"gt", "value", math.MinInt64, math.MaxInt64, 0, 0},
+	{"gte", "value", math.MinInt64, math.MaxInt64, 0, 0},
+	{"lt", "value", math.MinInt64, math.MaxInt64, 0, 0},
+	{"lte", "value", math.MinInt64, math.MaxInt64, 0, 0},
 	{"precision", "integer", 1, 1000, 0, 0},
 	{"scale", "integer", -1000, 1000, 0, 0},
 	{"fractional_seconds", "integer", 0, 6, 0, 0},
@@ -1924,6 +1933,16 @@ var errorTemplates = [...]errorTemplate{
 	{"not_list", "Must be a list."},
 	{"too_long", "At most {max} characters."},
 	{"not_allowed", "Must be one of: {values}."},
+	{"min_length", "At least {limit} characters."},
+	{"max_length", "At most {limit} characters."},
+	{"min_items", "At least {limit} items."},
+	{"max_items", "At most {limit} items."},
+	{"min_keys", "At least {limit} keys."},
+	{"max_keys", "At most {limit} keys."},
+	{"gt", "Must be more than {limit}."},
+	{"gte", "Must be at least {limit}."},
+	{"lt", "Must be less than {limit}."},
+	{"lte", "Must be at most {limit}."},
 	{"too_many_digits", "Too many digits for precision {precision}, scale {scale}."},
 	{"duplicate", "Listed twice."},
 	{"not_id", "Must be an id."},
@@ -1979,6 +1998,7 @@ var scalarArray = ShapeScalar[[]any]{
 		Level:     "core",
 		Primitive: "array",
 		Aliases:   []string{"list"},
+		Params:    []string{"min_items", "max_items"},
 		Valid:     []any{[]any{1.0, 2.0, 3.0}, []any{}},
 		Invalid:   []any{},
 	},
@@ -2408,7 +2428,7 @@ var scalarDecimal = TextScalar{
 		Level:     "core",
 		Primitive: "decimal",
 		Aliases:   []string{"money", "numeric"},
-		Params:    []string{"precision", "scale"},
+		Params:    []string{"precision", "scale", "gt", "gte", "lt", "lte"},
 		Valid:     []any{"1234.56", "-0.01", "42"},
 		Invalid:   []any{"1,234.56", "1e5"},
 	},
@@ -2433,7 +2453,7 @@ var scalarDecimal128 = TextScalar{
 		Level:     "advanced",
 		Primitive: "decimal",
 		Aliases:   []string{"dec128"},
-		Params:    []string{"precision", "scale"},
+		Params:    []string{"precision", "scale", "gt", "gte", "lt", "lte"},
 		Valid:     []any{"1234.567890123456789012345678901234", "-1"},
 		Invalid:   []any{"1e10", "abc"},
 	},
@@ -2556,6 +2576,7 @@ var scalarFloat32 = NumberScalar{
 		Level:     "advanced",
 		Primitive: "float64",
 		Aliases:   []string{"real", "single"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{3.14, -1.5},
 		Invalid:   []any{"3.14"},
 	},
@@ -2578,6 +2599,7 @@ var scalarFloat64 = NumberScalar{
 		Level:     "core",
 		Primitive: "float64",
 		Aliases:   []string{"number", "float", "double"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{3.141592653589793, -0.5, 1e+21},
 		Invalid:   []any{"3.14"},
 	},
@@ -2726,6 +2748,7 @@ var scalarInt16 = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"smallint", "short"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{1024.0, -32768.0},
 		Invalid:   []any{32768.0, -32769.0},
 	},
@@ -2748,6 +2771,7 @@ var scalarInt32 = IntScalar{
 		Level:     "core",
 		Primitive: "int32",
 		Aliases:   []string{"int", "integer"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{42.0, -2147483648.0, 0.0},
 		Invalid:   []any{2147483648.0, 1.5},
 	},
@@ -2770,6 +2794,7 @@ var scalarInt64 = TextScalar{
 		Level:     "core",
 		Primitive: "int64",
 		Aliases:   []string{"bigint", "long"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{"9007199254740993", "-42", "0", "9223372036854775807", "-9223372036854775808"},
 		Invalid:   []any{"12.5", 123.0},
 		Check:     "int64_range",
@@ -2796,6 +2821,7 @@ var scalarInt8 = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"tinyint", "byte"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{-7.0, -128.0, 127.0},
 		Invalid:   []any{128.0, -129.0},
 	},
@@ -3111,6 +3137,7 @@ var scalarObject = ShapeScalar[map[string]any]{
 		Level:     "core",
 		Primitive: "object",
 		Aliases:   []string{"map", "dict", "record"},
+		Params:    []string{"min_keys", "max_keys"},
 		Valid:     []any{},
 		Invalid:   []any{[]any{1.0, 2.0}},
 	},
@@ -3181,6 +3208,7 @@ var scalarPort = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"port_number"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{5432.0, 0.0, 65535.0},
 		Invalid:   []any{65536.0, -1.0},
 	},
@@ -3310,7 +3338,7 @@ var scalarSlug = TextScalar{
 
 // String is Short text: A few words, like a name or a title.
 //
-// Single-line text where a length bound is meaningful: names, titles, labels. Prefer text when there is no maximum, and enum when the values form a closed set.
+// Single-line text: names, titles, labels. Prefer text for prose, and enum when the values form a closed set.
 var String = &scalarString
 
 var scalarString = TextScalar{
@@ -3319,11 +3347,11 @@ var scalarString = TextScalar{
 		Label:     "Short text",
 		Hint:      "A few words, like a name or a title",
 		Error:     "Please type some text.",
-		Details:   "Single-line text where a length bound is meaningful: names, titles, labels. Prefer text when there is no maximum, and enum when the values form a closed set.",
+		Details:   "Single-line text: names, titles, labels. Prefer text for prose, and enum when the values form a closed set.",
 		Level:     "core",
 		Primitive: "string",
 		Aliases:   []string{"short_text", "varchar"},
-		Params:    []string{"length"},
+		Params:    []string{"min_length", "max_length"},
 		Valid:     []any{"hello", "Ada Lovelace"},
 		Invalid:   []any{42.0, nil},
 	},
@@ -3359,7 +3387,7 @@ var scalarSubdivision = TextScalar{
 
 // Text is Long text: As many lines as you need.
 //
-// Unbounded prose: article bodies, comments, logs. Prefer string when a length limit is part of the contract.
+// Prose of any length: article bodies, comments, logs. Prefer string for a single line.
 var Text = &scalarText
 
 var scalarText = TextScalar{
@@ -3368,10 +3396,11 @@ var scalarText = TextScalar{
 		Label:     "Long text",
 		Hint:      "As many lines as you need",
 		Error:     "Please type some text.",
-		Details:   "Unbounded prose: article bodies, comments, logs. Prefer string when a length limit is part of the contract.",
+		Details:   "Prose of any length: article bodies, comments, logs. Prefer string for a single line.",
 		Level:     "core",
 		Primitive: "text",
 		Aliases:   []string{"long_text", "paragraph"},
+		Params:    []string{"min_length", "max_length"},
 		Valid:     []any{"unbounded multi-line body", "Line one\nLine two"},
 		Invalid:   []any{[]any{"not", "text"}},
 	},
@@ -3470,6 +3499,7 @@ var scalarUint16 = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"ushort"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{8080.0, 65535.0},
 		Invalid:   []any{65536.0, -1.0},
 	},
@@ -3492,6 +3522,7 @@ var scalarUint32 = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"uint", "unsigned"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{3000000000.0, 4294967295.0},
 		Invalid:   []any{4294967296.0, -1.0},
 	},
@@ -3514,7 +3545,7 @@ var scalarUint64 = TextScalar{
 		Level:     "advanced",
 		Primitive: "int64",
 		Aliases:   []string{"ulong"},
-		Params:    []string{"precision", "scale"},
+		Params:    []string{"precision", "scale", "gt", "gte", "lt", "lte"},
 		Valid:     []any{"18446744073709551615", "0"},
 		Invalid:   []any{"-1", "1.5"},
 		Check:     "uint64_range",
@@ -3541,6 +3572,7 @@ var scalarUint8 = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"ubyte"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{200.0, 0.0, 255.0},
 		Invalid:   []any{256.0, -1.0},
 	},
@@ -3587,6 +3619,7 @@ var scalarUnixTime = IntScalar{
 		Level:     "advanced",
 		Primitive: "int32",
 		Aliases:   []string{"epoch", "epoch_seconds"},
+		Params:    []string{"gt", "gte", "lt", "lte"},
 		Valid:     []any{1786000000.0, 0.0, -86400.0},
 		Invalid:   []any{9007199254740992.0, 1.5},
 	},

@@ -44,7 +44,8 @@ test("meta carries the error templates", () => {
     const e = out.scalars.$meta.errors;
     assert.equal(e.too_long, "At most {max} characters.");
     assert.deepEqual(Object.keys(e).sort(), [
-        "alias", "bad_name", "bad_setting", "conflicting_setting", "cycle", "duplicate", "misplaced", "missing_setting",
+        "alias", "bad_name", "bad_setting", "conflicting_setting", "cycle", "duplicate", "gt", "gte", "lt", "lte",
+        "max_items", "max_keys", "max_length", "min_items", "min_keys", "min_length", "misplaced", "missing_setting",
         "not_allowed", "not_embedded", "not_id", "not_list", "not_object", "not_table", "required", "reserved", "too_deep", "too_long",
         "too_many_digits", "type_name", "unknown_field", "unknown_setting", "unresolved", "virtual_stored",
     ]);

@@ -140,22 +140,23 @@ test("model: styled and pascal", () => {
 });
 
 test("model: types carry their params", () => {
-    assert.deepEqual(modelOf(scalars.types.string).params, ["length"]);
+    assert.deepEqual(modelOf(scalars.types.string).params, ["min_length", "max_length"]);
     assert.deepEqual(modelOf(scalars.types.email).params, []);
 });
 
 test("paramRules: one rule per $meta.params key", () => {
     const rules = paramRules(scalars.$meta);
     assert.deepEqual(Object.keys(rules), Object.keys(scalars.$meta.params));
-    assert.deepEqual(rules.scale, { kind: "integer", minimum: -1000, maximum: 1000, minItems: null, maxItemBytes: null });
+    assert.deepEqual(rules.scale, { kind: "integer", written: "scale", minimum: -1000, maximum: 1000, minItems: null, maxItemBytes: null });
+    assert.deepEqual([rules.max_items.written, rules.max_keys.written, rules.gt.written, rules.gt.kind], ["max", "max", "gt", "value"]);
     assert.equal(rules.values.minItems, 1);
     assert.equal(rules.values.maxItemBytes, 63);
-    assert.deepEqual(rules.nullable, { kind: "boolean", minimum: null, maximum: null, minItems: null, maxItemBytes: null });
+    assert.deepEqual(rules.nullable, { kind: "boolean", written: "nullable", minimum: null, maximum: null, minItems: null, maxItemBytes: null });
 });
 
 test("python: params and the two tables are emitted", () => {
     const py = emitPython(toModel(scalars), scalars.version, scalars.$meta)["python/scalars.py"];
-    assert.ok(py.includes('params=("precision", "scale"),'), "decimal lists its params");
+    assert.ok(py.includes('params=("precision", "scale", "gt", "gte", "lt", "lte"),'), "decimal lists its params");
     assert.match(py, /^_PARAM_RULES: Final = \{/m);
     assert.match(py, /^_ERRORS: Final = \{/m);
     assert.ok(py.includes('"too_long": "At most {max} characters."'));
@@ -197,7 +198,7 @@ test("model: metaFields lists the facts every record writes, in order", () => {
         ["steps", ["remove_spaces", "remove_hyphens"]], ["pattern", scalars.types.gtin.schema.pattern], ["check", "gs1_mod10"],
         ["minLen", 8], ["maxLen", 14],
     ]);
-    assert.deepEqual(tail("int32"), [["minimum", -2147483648], ["maximum", 2147483647]]);
+    assert.deepEqual(tail("int32"), [["params", ["gt", "gte", "lt", "lte"]], ["minimum", -2147483648], ["maximum", 2147483647]]);
     assert.deepEqual(tail("decimal").map(([k]) => k), ["params", "pattern", "minLen"]);
     assert.deepEqual(tail("enum"), [["params", ["values"]]]);
 });

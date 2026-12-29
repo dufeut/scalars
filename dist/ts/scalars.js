@@ -459,6 +459,170 @@ function typeNamed(name) {
     const found = scalars.get(name);
     return found !== undefined && found.name === name ? found : undefined;
 }
+/** The other limit on the same side, which a field can't have as well. */
+const TWINS = { gt: "gte", gte: "gt", lt: "lte", lte: "lt" };
+/** The pairs of settings that count something: the fewest, the most. */
+const COUNTS = [["min_length", "max_length"], ["min_items", "max_items"], ["min_keys", "max_keys"]];
+/** The settings that limit a value, in the order validate looks at them. */
+const LIMITS = [...COUNTS.flat(), "gt", "gte", "lt", "lte"];
+/** A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one. */
+const SINGLE = "float32";
+/** Whether a number type has whole values only; one that travels as text has a point in its pattern if not. */
+const isWhole = (type) => (type["kind"] === "text" ? !type["pattern"].includes("\\.") : type["kind"] === "integer");
+/** A `gt`, `gte`, `lt` or `lte` as kept: a clean value of `type`, or undefined when it isn't one. */
+function limitOf(type, written) {
+    let value = written;
+    // A type that travels as text also takes a whole number, as long as every JSON parser reads it alike.
+    if (type["kind"] === "text" && typeof value === "number") {
+        if (!Number.isSafeInteger(value))
+            return undefined;
+        value = String(value);
+    }
+    if (type["run"](value) !== value)
+        return undefined;
+    if (type.name === SINGLE) {
+        const f = Math.fround(value);
+        if (!Number.isFinite(f) || (f === 0) !== (value === 0))
+            return undefined;
+    }
+    return value === 0 ? 0 : value; // never -0
+}
+/** Compares two numbers written as `-?[0-9]+(\.[0-9]+)?` digit by digit: -1, 0 or 1. O(n), and never through a float. */
+function compareNumbers(a, b) {
+    const x = numberParts(a);
+    const y = numberParts(b);
+    if (x.negative !== y.negative)
+        return x.negative ? -1 : 1;
+    const size = x.whole.length - y.whole.length || compareText(x.whole, y.whole) || compareText(x.fraction, y.fraction);
+    return size === 0 ? 0 : (size < 0) === x.negative ? 1 : -1;
+}
+/** A number's digits before and after its point, its sign left out. */
+function splitNumber(t) {
+    const start = t[0] === "-" ? 1 : 0;
+    const dot = t.indexOf(".", start);
+    return dot < 0 ? [t.slice(start), ""] : [t.slice(start, dot), t.slice(dot + 1)];
+}
+/** A number's sign and digits without the zeros that say nothing; a zero is never negative. */
+function numberParts(t) {
+    const [whole, fraction] = splitNumber(t);
+    let i = 0;
+    while (i < whole.length && whole[i] === "0")
+        i++;
+    let n = fraction.length;
+    while (n > 0 && fraction[n - 1] === "0")
+        n--;
+    return { negative: t[0] === "-" && (i < whole.length || n > 0), whole: whole.slice(i), fraction: fraction.slice(0, n) };
+}
+/** R = round(t * 10^s), half away from zero, as whole-number text: what Postgres numeric(p, s) keeps, in units of 10^-s. */
+function toUnits(t, s) {
+    const [whole, fraction] = splitNumber(t);
+    const all = whole + fraction;
+    const k = whole.length + s; // digits of R before any carry
+    if (k < 0)
+        return "0";
+    const kept = all.slice(0, k).padEnd(k, "0");
+    return signed(t[0] === "-", k < all.length && all[k] >= "5" ? increment(kept) : kept);
+}
+/** Whether t is a multiple of 10^-s: only zeros past the digits toUnits keeps. */
+function isMultiple(t, s) {
+    const [whole, fraction] = splitNumber(t);
+    return /^0*$/.test((whole + fraction).slice(Math.max(0, whole.length + s)));
+}
+/** Whole-number text without leading zeros; a zero has no sign. */
+function signed(negative, digits) {
+    let i = 0;
+    while (i < digits.length && digits[i] === "0")
+        i++;
+    return i === digits.length ? "0" : (negative ? "-" : "") + digits.slice(i);
+}
+/** `digits` plus one. */
+function increment(digits) {
+    let i = digits.length - 1;
+    while (i >= 0 && digits[i] === "9")
+        i--;
+    const zeros = "0".repeat(digits.length - 1 - i);
+    return i < 0 ? "1" + zeros : digits.slice(0, i) + String(Number(digits[i]) + 1) + zeros;
+}
+/** The whole number next to `t` (from toUnits), up or down. */
+function nextUnit(t, up) {
+    if (t === "0")
+        return up ? "1" : "-1";
+    const negative = t[0] === "-";
+    const digits = negative ? t.slice(1) : t;
+    if (negative !== up)
+        return signed(negative, increment(digits));
+    let i = digits.length - 1;
+    while (digits[i] === "0")
+        i--;
+    return signed(negative, digits.slice(0, i) + String(Number(digits[i]) - 1) + "9".repeat(digits.length - 1 - i));
+}
+/**
+ * The limits of a number field that no value can meet, each as the settings that may be to blame, most likely first. A
+ * type with steps (whole numbers, or decimals with a precision) has a first and a last value inside its limits, so
+ * those two are what must fit the type, and each other.
+ */
+function badLimits(type, settings) {
+    const low = Object.hasOwn(settings, "gt") ? "gt" : "gte";
+    const high = Object.hasOwn(settings, "lt") ? "lt" : "lte";
+    const sides = [low, high].filter((k) => Object.hasOwn(settings, k));
+    if (sides.length === 0)
+        return [];
+    const both = sides.length === 2;
+    const pair = [high, low, "scale", "precision"];
+    const open = low === "gt" || high === "lt";
+    if (type["kind"] === "number") {
+        const as = (v) => (type.name === SINGLE ? Math.fround(v) : v);
+        return both && (as(settings[low]) > as(settings[high]) || (open && as(settings[low]) === as(settings[high]))) ? [pair] : [];
+    }
+    const whole = isWhole(type);
+    const precision = settings.precision;
+    const scale = settings.scale ?? 0;
+    if (!whole && precision === undefined) {
+        const c = both ? compareNumbers(settings[low], settings[high]) : -1;
+        return c > 0 || (open && c === 0) ? [pair] : [];
+    }
+    const step = whole ? Math.min(scale, 0) : scale; // values are multiples of 10^-step
+    const wrong = [];
+    const ends = [];
+    for (const side of sides) {
+        const text = String(settings[side]);
+        let units = toUnits(text, step);
+        if (side === "gt" || side === "lt")
+            units = nextUnit(units, side === "gt");
+        ends.push(units);
+        // How long the end is in units of 10^-scale, as numeric(precision, scale) counts it.
+        const digits = units === "0" ? 0 : units.replace("-", "").length + scale - step;
+        const value = units === "0" ? units : units + "0".repeat(whole ? -step : 0);
+        const inType = !whole || !(type["run"](type["kind"] === "text" ? value : Number(value)) instanceof Failure);
+        if (!isMultiple(text, step) || (precision !== undefined && digits > precision) || !inType)
+            wrong.push([side, "scale", "precision"]);
+    }
+    if (wrong.length === 0 && both && compareNumbers(ends[0], ends[1]) > 0)
+        wrong.push(pair);
+    return wrong;
+}
+/** Whether the clean value `v` of the field `f` keeps its limit `name`. */
+function keeps(f, name, limit, v) {
+    switch (name) {
+        case "min_length": return longerThan(v, limit - 1);
+        case "max_length": return !longerThan(v, limit);
+        case "min_items": return v.length >= limit;
+        case "max_items": return v.length <= limit;
+        case "min_keys": return Object.keys(v).length >= limit;
+        case "max_keys": return Object.keys(v).length <= limit;
+    }
+    let c;
+    if (typeof limit === "number") {
+        c = f.type.name === SINGLE ? Math.fround(v) - Math.fround(limit) : v - limit;
+        // With a precision Postgres rounds first, so an open limit is held against the rounded value: 0.001 is more than 0,
+        // but is kept as 0.00. (A value within `gte` or `lte` can't be rounded out of it: the limit is a multiple too.)
+    }
+    else if (f.precision !== null && (name === "gt" || name === "lt"))
+        c = compareNumbers(toUnits(v, f.scale), toUnits(limit, f.scale));
+    else
+        c = compareNumbers(v, limit);
+    return name === "gt" ? c > 0 : name === "gte" ? c >= 0 : name === "lt" ? c < 0 : c <= 0;
+}
 /**
  * A resolved field: kind "type" (a scalar and its settings), "model" (a full model name), "array" (`items`) or
  * LINK_KEYWORD (`to`, the full name of the table it points at; its value is an id, checked by `type`, the ID_TYPE scalar).
@@ -479,10 +643,11 @@ class ModelField {
     /** The loaded Model named `model`, bound once the file has loaded. */
     target = null;
     // The settings validate reads, unpacked once here.
-    length;
     values;
     precision;
     scale;
+    /** The limits among the settings, by name. */
+    limits;
     /** Whether validate has any setting to check after the type's own: a plain field skips those reads. */
     limited;
     constructor(kind, nullable, type, settings, allowed, model, items, to = null, many = false, one = false) {
@@ -497,11 +662,11 @@ class ModelField {
         this.many = many;
         this.one = one;
         const s = settings ?? {};
-        this.length = Object.hasOwn(s, "length") ? s.length : null;
         this.values = Object.hasOwn(s, "values") ? s.values : null;
         this.precision = Object.hasOwn(s, "precision") ? s.precision : null;
         this.scale = Object.hasOwn(s, "scale") ? s.scale : 0;
-        this.limited = this.length !== null || this.values !== null || this.precision !== null;
+        this.limits = LIMITS.filter((name) => Object.hasOwn(s, name)).map((name) => [name, s[name]]);
+        this.limited = this.limits.length > 0 || this.values !== null || this.precision !== null;
     }
 }
 /** `f` as `Model.fields()` shows it, holding copies. */
@@ -798,7 +963,7 @@ class Loader {
         const base = ref.kind === "field" ? ref.target.field
             : ref.kind === LINK_KEYWORD ? new ModelField(LINK_KEYWORD, false, this.cat.id.type, null, null, "", null)
                 : ref.kind === "model" ? new ModelField("model", false, null, null, null, ref.target.name, null)
-                    : ref.type.name === "array" ? new ModelField("array", false, null, null, null, "", null)
+                    : ref.type.name === "array" ? new ModelField("array", false, null, {}, null, "", null)
                         : new ModelField("type", false, ref.type, {}, null, "", null);
         const link = base.kind === LINK_KEYWORD;
         // A list of links is `many: true`, never an array of links.
@@ -808,10 +973,11 @@ class Loader {
             return;
         }
         const type = base.kind === "type" ? base.type : null;
-        const allowed = type !== null ? this.cat.settings.get(type.name)
-            : base.kind === "array" ? ["items"] : link ? LINK_SETTINGS : [];
+        // The settings by the word a file writes for each: `max` is max_length on text and max_items on a list.
+        const named = this.cat.settings.get(type !== null ? type.name : base.kind === "array" ? "array" : "") ?? new Map();
+        const taken = (key) => named.has(key) || (base.kind === "array" && key === "items") || (link && LINK_SETTINGS.includes(key));
         const written = isObject(v.raw) ? v.raw : {};
-        const settings = type !== null ? { ...base.settings } : null;
+        const settings = base.settings !== null ? { ...base.settings } : null;
         let nullable = base.nullable;
         let items = base.items;
         let valueSet = base.allowed;
@@ -833,10 +999,9 @@ class Loader {
             if (key === "type" || (key === DB_KEY && v.up === null))
                 continue;
             if (key === "nullable") {
-                if (this.checkSetting(null, v, key))
-                    nullable = written[key];
+                nullable = this.checkSetting(null, v, key, key) ?? nullable;
             }
-            else if (!allowed.includes(key))
+            else if (!taken(key))
                 this.report(v.path(key), "unknown_setting");
             else if (key === "items") {
                 const own = v.items;
@@ -856,15 +1021,18 @@ class Loader {
                 else
                     one = flag;
             }
-            else if (this.checkSetting(type, v, key)) {
-                let value = written[key];
-                if (Array.isArray(value)) {
-                    // A list setting (`values`) is copied, so the loaded models never alias the caller's data.
-                    value = [...value];
-                    if (key === "values")
-                        valueSet = new Set(value);
-                }
-                settings[key] = value;
+            else {
+                const name = named.get(key);
+                const value = this.checkSetting(type, v, key, name);
+                if (value === undefined)
+                    continue;
+                if (name === "values")
+                    valueSet = new Set(value);
+                settings[name] = value;
+                // A copy that writes `gt` leaves out the `gte` it would have copied, and so on.
+                const twin = TWINS[name];
+                if (twin !== undefined && !Object.hasOwn(written, twin))
+                    delete settings[twin];
             }
         }
         // A written setting counts as present even when its value was refused, so it isn't also reported missing.
@@ -873,7 +1041,7 @@ class Loader {
             this.report(v.path(), "missing_setting", { setting: "items" });
         if (type !== null && type.name === "enum" && !has("values"))
             this.report(v.path(), "missing_setting", { setting: "values" });
-        if (allowed.includes("scale") && has("scale") && !has("precision"))
+        if (named.has("scale") && has("scale") && !has("precision"))
             this.report(v.path("scale"), "missing_setting", { setting: "precision" });
         if (link && to === null && !has("to"))
             this.report(v.path(), "missing_setting", { setting: "to" });
@@ -884,12 +1052,26 @@ class Loader {
             else
                 this.report(v.path("many"), "conflicting_setting", { setting: "one" });
         }
+        for (const [open, closed] of [["gt", "gte"], ["lt", "lte"]]) {
+            if (named.has(open) && Object.hasOwn(written, open) && Object.hasOwn(written, closed))
+                this.report(v.path(closed), "conflicting_setting", { setting: open });
+        }
+        // Judged on the result too, and only once each setting is right by itself.
+        if (settings !== null && !failed && this.problems.length === before) {
+            for (const [low, high] of COUNTS) {
+                if (settings[low] > settings[high])
+                    this.report(v.path(Object.hasOwn(written, "max") ? "max" : "min"), "bad_setting");
+            }
+            // A limit no value can meet: on whichever setting written here makes it so.
+            for (const keys of type !== null ? badLimits(type, settings) : [])
+                this.report(v.path(keys.find((k) => Object.hasOwn(written, k))), "bad_setting");
+        }
         if (failed || this.problems.length > before) {
             v.failed = true;
             return;
         }
         v.field = type !== null ? new ModelField("type", nullable, type, settings, valueSet, "", null)
-            : base.kind === "array" ? new ModelField("array", nullable, null, null, null, "", items)
+            : base.kind === "array" ? new ModelField("array", nullable, null, settings, null, "", items)
                 : link ? new ModelField(LINK_KEYWORD, nullable, base.type, null, null, "", null, to, many, one)
                     : new ModelField("model", nullable, null, null, null, base.model, null);
         this.fields.push(v.field);
@@ -925,10 +1107,19 @@ class Loader {
         this.report(v.path("to"), code);
         return null;
     }
-    /** Checks the value v's `key` holds against its PARAM_RULES rule; reports and returns false when refused. */
-    checkSetting(type, v, key) {
-        const rule = PARAM_RULES[key];
+    /**
+     * Checks the value v's `key` holds against the PARAM_RULES rule of the setting `name`: the value to keep (a list is
+     * copied, so the loaded models never alias the caller's data), or undefined once reported.
+     */
+    checkSetting(type, v, key, name) {
+        const rule = PARAM_RULES[name];
         const value = v.raw[key];
+        if (rule.kind === "value") {
+            const limit = limitOf(type, value);
+            if (limit === undefined)
+                this.report(v.path(key), "bad_setting");
+            return limit;
+        }
         let ok;
         if (rule.kind === "boolean")
             ok = typeof value === "boolean";
@@ -952,14 +1143,14 @@ class Loader {
                         ok = false;
                     }
                 });
-                return ok;
+                return ok ? [...value] : undefined;
             }
         }
         else
             throw new Error(`Setting "${key}" has unknown kind "${rule.kind}"`);
         if (!ok)
             this.report(v.path(key), "bad_setting");
-        return ok;
+        return ok ? value : undefined;
     }
     /**
      * 4. Nesting depth: the longest chain of levels, where each model and each `items` is one level (acyclic now:
@@ -1112,9 +1303,9 @@ function walk(f, v, up, seg, problems) {
             return null;
         }
         if (f.limited) {
-            const length = f.length;
-            if (length !== null && longerThan(r, length))
-                report(problems, seg === undefined ? up : { up, seg }, Reason.TooLong, { type: t.name, max: length });
+            for (const [name, limit] of f.limits)
+                if (!keeps(f, name, limit, r))
+                    report(problems, seg === undefined ? up : { up, seg }, name, { type: t.name, limit });
             if (f.allowed !== null && !f.allowed.has(r))
                 report(problems, seg === undefined ? up : { up, seg }, "not_allowed", { type: t.name, values: [...f.values] });
             if (f.precision !== null && !fitsNumeric(r, f.precision, f.scale)) {
@@ -1138,6 +1329,9 @@ function walk(f, v, up, seg, problems) {
         report(problems, at, "not_list");
         return null;
     }
+    for (const [name, limit] of f.limits)
+        if (!keeps(f, name, limit, v))
+            report(problems, at, name, { type: f.kind, limit });
     const items = f.items;
     const out = new Array(v.length);
     for (let i = 0; i < v.length; i++)
@@ -1249,7 +1443,7 @@ function catalogue() {
     if (cat === undefined) {
         const settings = new Map();
         for (const t of scalars.all)
-            settings.set(t.name, t.params);
+            settings.set(t.name, new Map(t.params.map((p) => [PARAM_RULES[p].written, p])));
         cat = {
             name: new RegExp(NAME_PATTERN),
             ref: new RegExp(REF_PATTERN),
@@ -1289,7 +1483,7 @@ export const Reason = {
     WrongKind: "wrong_kind",
     /** Text that isn't well-formed Unicode (a lone surrogate). */
     Malformed: "malformed",
-    /** More code points than the type's maxLength (or a field's length). */
+    /** More code points than the type's maxLength . */
     TooLong: "too_long",
     /** Fewer code points than the type's minLength. */
     TooShort: "too_short",
@@ -1314,9 +1508,9 @@ const FAIL = {
     NotInList: new Failure(Reason.NotInList),
 };
 /** The limits of each setting in $meta.params. */
-const PARAM_RULES = { "length": { "kind": "integer", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "precision": { "kind": "integer", "minimum": 1, "maximum": 1000, "minItems": null, "maxItemBytes": null }, "scale": { "kind": "integer", "minimum": -1000, "maximum": 1000, "minItems": null, "maxItemBytes": null }, "fractional_seconds": { "kind": "integer", "minimum": 0, "maximum": 6, "minItems": null, "maxItemBytes": null }, "values": { "kind": "array", "minimum": null, "maximum": null, "minItems": 1, "maxItemBytes": 63 }, "nullable": { "kind": "boolean", "minimum": null, "maximum": null, "minItems": null, "maxItemBytes": null } };
+const PARAM_RULES = { "min_length": { "kind": "integer", "written": "min", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "max_length": { "kind": "integer", "written": "max", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "min_items": { "kind": "integer", "written": "min", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "max_items": { "kind": "integer", "written": "max", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "min_keys": { "kind": "integer", "written": "min", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "max_keys": { "kind": "integer", "written": "max", "minimum": 1, "maximum": 10485760, "minItems": null, "maxItemBytes": null }, "gt": { "kind": "value", "written": "gt", "minimum": null, "maximum": null, "minItems": null, "maxItemBytes": null }, "gte": { "kind": "value", "written": "gte", "minimum": null, "maximum": null, "minItems": null, "maxItemBytes": null }, "lt": { "kind": "value", "written": "lt", "minimum": null, "maximum": null, "minItems": null, "maxItemBytes": null }, "lte": { "kind": "value", "written": "lte", "minimum": null, "maximum": null, "minItems": null, "maxItemBytes": null }, "precision": { "kind": "integer", "written": "precision", "minimum": 1, "maximum": 1000, "minItems": null, "maxItemBytes": null }, "scale": { "kind": "integer", "written": "scale", "minimum": -1000, "maximum": 1000, "minItems": null, "maxItemBytes": null }, "fractional_seconds": { "kind": "integer", "written": "fractional_seconds", "minimum": 0, "maximum": 6, "minItems": null, "maxItemBytes": null }, "values": { "kind": "array", "written": "values", "minimum": null, "maximum": null, "minItems": 1, "maxItemBytes": 63 }, "nullable": { "kind": "boolean", "written": "nullable", "minimum": null, "maximum": null, "minItems": null, "maxItemBytes": null } };
 /** The message template of each error code in $meta.errors. */
-const ERRORS = { "required": "Required.", "unknown_field": "Not a field of this model.", "not_object": "Must be an object.", "not_list": "Must be a list.", "too_long": "At most {max} characters.", "not_allowed": "Must be one of: {values}.", "too_many_digits": "Too many digits for precision {precision}, scale {scale}.", "duplicate": "Listed twice.", "not_id": "Must be an id.", "bad_name": "Names are lowercase letters, digits and underscores, starting with a letter.", "type_name": "A model can't take a type's name.", "reserved": "This name is reserved.", "not_embedded": "Only an embedded model can go inside another one; link to this one instead.", "not_table": "A link must point at a model that is a table.", "virtual_stored": "A virtual model is never stored, so only a virtual model can use it.", "conflicting_setting": "Can't be used with \"{setting}\".", "misplaced": "Not allowed here.", "unresolved": "No type or model by this name.", "alias": "This is an alias; write \"{canonical}\".", "unknown_setting": "This type takes no such setting.", "bad_setting": "Out of range or the wrong kind of value.", "missing_setting": "Needs \"{setting}\".", "cycle": "This reference leads back to itself.", "too_deep": "Models nest more than {max} levels deep." };
+const ERRORS = { "required": "Required.", "unknown_field": "Not a field of this model.", "not_object": "Must be an object.", "not_list": "Must be a list.", "too_long": "At most {max} characters.", "not_allowed": "Must be one of: {values}.", "min_length": "At least {limit} characters.", "max_length": "At most {limit} characters.", "min_items": "At least {limit} items.", "max_items": "At most {limit} items.", "min_keys": "At least {limit} keys.", "max_keys": "At most {limit} keys.", "gt": "Must be more than {limit}.", "gte": "Must be at least {limit}.", "lt": "Must be less than {limit}.", "lte": "Must be at most {limit}.", "too_many_digits": "Too many digits for precision {precision}, scale {scale}.", "duplicate": "Listed twice.", "not_id": "Must be an id.", "bad_name": "Names are lowercase letters, digits and underscores, starting with a letter.", "type_name": "A model can't take a type's name.", "reserved": "This name is reserved.", "not_embedded": "Only an embedded model can go inside another one; link to this one instead.", "not_table": "A link must point at a model that is a table.", "virtual_stored": "A virtual model is never stored, so only a virtual model can use it.", "conflicting_setting": "Can't be used with \"{setting}\".", "misplaced": "Not allowed here.", "unresolved": "No type or model by this name.", "alias": "This is an alias; write \"{canonical}\".", "unknown_setting": "This type takes no such setting.", "bad_setting": "Out of range or the wrong kind of value.", "missing_setting": "Needs \"{setting}\".", "cycle": "This reference leads back to itself.", "too_deep": "Models nest more than {max} levels deep." };
 /** Nesting deeper than this, each model and each `items` one level, is refused at load. */
 const MAX_DEPTH = 64;
 /** Every table's implicit field, and its type. */
@@ -1367,6 +1561,7 @@ export const scalars = {
         aliases: ["list"],
         examples: { valid: [[1, 2, 3], []], invalid: [{ "a": 1 }] },
         kind: "array",
+        params: ["min_items", "max_items"],
     }),
     /** Base64 data — Bytes written as letters, + and /. Binary content as standard base64 text: payloads embedded in JSON. Prefer binary for raw transport and base64url when the value travels in URLs or filenames. */
     "base64": new Scalar({
@@ -1639,7 +1834,7 @@ export const scalars = {
         aliases: ["money", "numeric"],
         examples: { valid: ["1234.56", "-0.01", "42"], invalid: ["1,234.56", "1e5"] },
         kind: "text",
-        params: ["precision", "scale"],
+        params: ["precision", "scale", "gt", "gte", "lt", "lte"],
         pattern: "^-?[0-9]+(\\.[0-9]+)?$",
         minLen: 1,
     }),
@@ -1655,7 +1850,7 @@ export const scalars = {
         aliases: ["dec128"],
         examples: { valid: ["1234.567890123456789012345678901234", "-1"], invalid: ["1e10", "abc"] },
         kind: "text",
-        params: ["precision", "scale"],
+        params: ["precision", "scale", "gt", "gte", "lt", "lte"],
         pattern: "^-?[0-9]+(\\.[0-9]+)?$",
         minLen: 1,
     }),
@@ -1732,6 +1927,7 @@ export const scalars = {
         aliases: ["real", "single"],
         examples: { valid: [3.14, -1.5], invalid: ["3.14"] },
         kind: "number",
+        params: ["gt", "gte", "lt", "lte"],
     }),
     /** Number — Any number, like 3.14. The default floating-point number: measurements, ratios, scores. Never money or exact quantities - use decimal for anything where digits must be exact. */
     "float64": new Scalar({
@@ -1745,6 +1941,7 @@ export const scalars = {
         aliases: ["number", "float", "double"],
         examples: { valid: [3.141592653589793, -0.5, 1e+21], invalid: ["3.14"] },
         kind: "number",
+        params: ["gt", "gte", "lt", "lte"],
     }),
     /** Location number (GLN) — 13 digits. A GS1 GLN identifying a party or place: a company, a warehouse, a store, a dock door. Use gtin for the products themselves and lei for legal entities in finance. */
     "gln": new Scalar({
@@ -1842,6 +2039,7 @@ export const scalars = {
         aliases: ["smallint", "short"],
         examples: { valid: [1024, -32768], invalid: [32768, -32769] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: -32768,
         maximum: 32767,
     }),
@@ -1857,6 +2055,7 @@ export const scalars = {
         aliases: ["int", "integer"],
         examples: { valid: [42, -2147483648, 0], invalid: [2147483648, 1.5] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: -2147483648,
         maximum: 2147483647,
     }),
@@ -1872,6 +2071,7 @@ export const scalars = {
         aliases: ["bigint", "long"],
         examples: { valid: ["9007199254740993", "-42", "0", "9223372036854775807", "-9223372036854775808"], invalid: ["12.5", 123] },
         kind: "text",
+        params: ["gt", "gte", "lt", "lte"],
         pattern: "^-?[0-9]+$",
         check: "int64_range",
         minLen: 1,
@@ -1888,6 +2088,7 @@ export const scalars = {
         aliases: ["tinyint", "byte"],
         examples: { valid: [-7, -128, 127], invalid: [128, -129] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: -128,
         maximum: 127,
     }),
@@ -2089,6 +2290,7 @@ export const scalars = {
         aliases: ["map", "dict", "record"],
         examples: { valid: [{ "key": "value" }, {}], invalid: [[1, 2]] },
         kind: "object",
+        params: ["min_keys", "max_keys"],
     }),
     /** ORCID iD — Four groups of four digits. An ORCID iD identifying a researcher. Prefer lei for organizations and wikidata_qid for entities outside scholarly identity. */
     "orcid": new Scalar({
@@ -2136,6 +2338,7 @@ export const scalars = {
         aliases: ["port_number"],
         examples: { valid: [5432, 0, 65535], invalid: [65536, -1] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: 0,
         maximum: 65535,
     }),
@@ -2212,19 +2415,19 @@ export const scalars = {
         pattern: "^[a-z0-9]+(-[a-z0-9]+)*$",
         minLen: 1,
     }),
-    /** Short text — A few words, like a name or a title. Single-line text where a length bound is meaningful: names, titles, labels. Prefer text when there is no maximum, and enum when the values form a closed set. */
+    /** Short text — A few words, like a name or a title. Single-line text: names, titles, labels. Prefer text for prose, and enum when the values form a closed set. */
     "string": new Scalar({
         name: "string",
         label: "Short text",
         hint: "A few words, like a name or a title",
         error: "Please type some text.",
-        details: "Single-line text where a length bound is meaningful: names, titles, labels. Prefer text when there is no maximum, and enum when the values form a closed set.",
+        details: "Single-line text: names, titles, labels. Prefer text for prose, and enum when the values form a closed set.",
         level: "core",
         primitive: "string",
         aliases: ["short_text", "varchar"],
         examples: { valid: ["hello", "Ada Lovelace"], invalid: [42, null] },
         kind: "text",
-        params: ["length"],
+        params: ["min_length", "max_length"],
     }),
     /** State or region — Country, dash, region, like US-CA. An ISO 3166-2 subdivision code (US-CA): states, provinces, regions. Carries its country prefix, so no separate country field is needed to interpret it. */
     "subdivision": new Scalar({
@@ -2243,18 +2446,19 @@ export const scalars = {
         minLen: 4,
         maxLen: 6,
     }),
-    /** Long text — As many lines as you need. Unbounded prose: article bodies, comments, logs. Prefer string when a length limit is part of the contract. */
+    /** Long text — As many lines as you need. Prose of any length: article bodies, comments, logs. Prefer string for a single line. */
     "text": new Scalar({
         name: "text",
         label: "Long text",
         hint: "As many lines as you need",
         error: "Please type some text.",
-        details: "Unbounded prose: article bodies, comments, logs. Prefer string when a length limit is part of the contract.",
+        details: "Prose of any length: article bodies, comments, logs. Prefer string for a single line.",
         level: "core",
         primitive: "text",
         aliases: ["long_text", "paragraph"],
         examples: { valid: ["unbounded multi-line body", "Line one\nLine two"], invalid: [["not", "text"]] },
         kind: "text",
+        params: ["min_length", "max_length"],
     }),
     /** Time with offset — Like 14:30:00Z or 14:30:00+02:00. A wall-clock time with an explicit UTC offset. Prefer time_local for schedules that float with the local zone. */
     "time": new Scalar({
@@ -2315,6 +2519,7 @@ export const scalars = {
         aliases: ["ushort"],
         examples: { valid: [8080, 65535], invalid: [65536, -1] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: 0,
         maximum: 65535,
     }),
@@ -2330,6 +2535,7 @@ export const scalars = {
         aliases: ["uint", "unsigned"],
         examples: { valid: [3000000000, 4294967295], invalid: [4294967296, -1] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: 0,
         maximum: 4294967295,
     }),
@@ -2345,7 +2551,7 @@ export const scalars = {
         aliases: ["ulong"],
         examples: { valid: ["18446744073709551615", "0"], invalid: ["-1", "1.5"] },
         kind: "text",
-        params: ["precision", "scale"],
+        params: ["precision", "scale", "gt", "gte", "lt", "lte"],
         pattern: "^[0-9]+$",
         check: "uint64_range",
         minLen: 1,
@@ -2362,6 +2568,7 @@ export const scalars = {
         aliases: ["ubyte"],
         examples: { valid: [200, 0, 255], invalid: [256, -1] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: 0,
         maximum: 255,
     }),
@@ -2393,6 +2600,7 @@ export const scalars = {
         aliases: ["epoch", "epoch_seconds"],
         examples: { valid: [1786000000, 0, -86400], invalid: [9007199254740992, 1.5] },
         kind: "integer",
+        params: ["gt", "gte", "lt", "lte"],
         minimum: -9007199254740991,
         maximum: 9007199254740991,
     }),

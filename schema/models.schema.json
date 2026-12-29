@@ -67,6 +67,10 @@
                 { "type": "object", "$ref": "#/$defs/settings", "unevaluatedProperties": false }
             ]
         },
+        "limit": {
+            "description": "A value of the field's own type. Types that write numbers as text also take a whole number.",
+            "oneOf": [{ "type": "number" }, { "type": "string" }]
+        },
         "settings": {
             "type": "object",
             "required": ["type"],
@@ -74,7 +78,12 @@
                 "type": { "$ref": "#/$defs/reference" },
                 "fractional_seconds": { "type": "integer", "minimum": 0, "maximum": 6 },
                 "items": { "$ref": "#/$defs/items" },
-                "length": { "type": "integer", "minimum": 1, "maximum": 10485760 },
+                "gt": { "$ref": "#/$defs/limit", "description": "More than this value." },
+                "gte": { "$ref": "#/$defs/limit", "description": "At least this value." },
+                "lt": { "$ref": "#/$defs/limit", "description": "Less than this value." },
+                "lte": { "$ref": "#/$defs/limit", "description": "At most this value." },
+                "max": { "type": "integer", "minimum": 1, "maximum": 10485760, "description": "Most characters, items or keys." },
+                "min": { "type": "integer", "minimum": 1, "maximum": 10485760, "description": "Fewest characters, items or keys." },
                 "many": { "type": "boolean", "description": "A link: true for many-to-many, the value a list of ids." },
                 "nullable": { "type": "boolean" },
                 "one": { "type": "boolean", "description": "A link: true for one-to-one." },

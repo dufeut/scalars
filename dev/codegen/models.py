@@ -2,6 +2,7 @@
 # A port of dev/lib/models.mjs, the reference every engine copies. Load is O(file) and iterative: no recursion is
 # driven by the input. Validate recurses, but load bounds a payload's depth at _MAX_DEPTH levels.
 
+import struct as _struct
 from typing import NamedTuple as _NamedTuple
 
 # _MAX_DEPTH, the models keywords, _NAME_PATTERN and _REF_PATTERN are emitted after this file, from dev/lib/models.mjs.
@@ -79,7 +80,7 @@ def _fill(code: str, params: dict[str, _Any]) -> str:
         if name not in params:
             raise _b.KeyError(f'Code "{code}" needs param "{name}"')
         v = params[name]
-        return ", ".join(_b.str(x) for x in v) if _b.isinstance(v, _b.list) else _b.str(v)
+        return ", ".join(_b.str(x) for x in v) if _b.isinstance(v, _b.list) else _number_text(v) if _b.isinstance(v, _b.float) else _b.str(v)
 
     return rx.sub(one, template)
 
@@ -112,9 +113,9 @@ class _Catalogue:
         # Used with fullmatch, not match: "$" would also accept a final "\n".
         self.name = _re.compile(_NAME_PATTERN)
         self.ref = _re.compile(_REF_PATTERN)
-        self.settings: dict[str, tuple[str, ...]] = {}
+        self.settings: dict[str, dict[str, str]] = {}  # per type: the word a file writes -> the setting
         for t in all:  # the tuple of types, not the builtin
-            self.settings[t.name] = t.params
+            self.settings[t.name] = {_PARAM_RULES[p]["written"]: p for p in t.params}  # type: ignore[misc]
         # Every table's implicit id field, shared by all of them.
         self.id_field = _Field("type", True, type=_type_named(_ID_TYPE), settings={})
 
@@ -139,13 +140,216 @@ def _is_integer(v: _Any) -> bool:
     return _b.isinstance(v, _b.float) and _math.isfinite(v) and v.is_integer()
 
 
+# The other limit on the same side, which a field can't have as well.
+_TWINS: Final = {"gt": "gte", "gte": "gt", "lt": "lte", "lte": "lt"}
+# The pairs of settings that count something: the fewest, the most.
+_COUNTS: Final = (("min_length", "max_length"), ("min_items", "max_items"), ("min_keys", "max_keys"))
+# The settings that limit a value, in the order validate looks at them.
+_LIMITS: Final = ("min_length", "max_length", "min_items", "max_items", "min_keys", "max_keys", "gt", "gte", "lt", "lte")
+_SAFE: Final = 2**53 - 1  # the largest whole number every JSON parser reads alike
+# A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one.
+_SINGLE: Final = "float32"
+
+
+def _single(v: float) -> float:
+    """The nearest 32-bit number; one too large for it is infinite."""
+    try:
+        return _struct.unpack("<f", _struct.pack("<f", v))[0]
+    except _b.OverflowError:
+        return _math.inf if v > 0 else -_math.inf
+
+
+def _number_text(v: float) -> str:
+    """A float as JavaScript writes it, so a message reads the same in every language: 0.1, 1e+21, 1.5e-7."""
+    if v == 0:
+        return "0"
+    mantissa, _, exponent = _b.repr(_b.abs(v)).partition("e")
+    whole, _, fraction = mantissa.partition(".")
+    digits = whole + fraction
+    point = _b.len(whole) + _b.int(exponent or 0)  # the value is 0.digits * 10^point
+    point -= _b.len(digits) - _b.len(digits.lstrip("0"))
+    digits = digits.strip("0")
+    n = _b.len(digits)
+    if n <= point <= 21:
+        text = digits + "0" * (point - n)
+    elif 0 < point <= 21:
+        text = digits[:point] + "." + digits[point:]
+    elif -6 < point <= 0:
+        text = "0." + "0" * -point + digits
+    else:
+        text = digits[0] + ("." + digits[1:] if n > 1 else "") + f"e{point - 1:+d}"
+    return "-" + text if v < 0 else text
+
+
+def _is_whole(t: Scalar[_Any]) -> bool:
+    """Whether a number type has whole values only; one that travels as text has a point in its pattern if not."""
+    return "\\." not in t._pattern if t._kind == "text" else t._kind == "integer"  # type: ignore[operator]
+
+
+def _limit_of(t: Scalar[_Any], value: _Any) -> _Any:
+    """A `gt`, `gte`, `lt` or `lte` as kept: a clean value of `t`, or None when it isn't one."""
+    # A type that travels as text also takes a whole number, as long as every JSON parser reads it alike.
+    if t._kind == "text" and not _b.isinstance(value, _b.str):
+        if not _is_integer(value) or _b.abs(value) > _SAFE:
+            return None
+        value = _b.str(_b.int(value))
+    r = t._check(value)
+    if _b.isinstance(r, _Failure) or r != value:
+        return None
+    if t.name == _SINGLE:
+        f = _single(r)
+        if not _math.isfinite(f) or (f == 0) != (r == 0):
+            return None
+    if _b.isinstance(r, _b.float) and r.is_integer() and _b.abs(r) <= _SAFE:
+        return _b.int(r)  # an integral float (3.0) is the integer it holds, and never -0
+    return r
+
+
+def _split_number(t: str) -> tuple[str, str]:
+    """A number's digits before and after its point, its sign left out."""
+    whole, _, fraction = t.removeprefix("-").partition(".")
+    return whole, fraction
+
+
+def _number_key(t: str) -> tuple[bool, str, str]:
+    """A number's sign (True when negative) and digits without the zeros that say nothing; a zero is never negative."""
+    whole, fraction = _split_number(t)
+    whole = whole.lstrip("0")
+    fraction = fraction.rstrip("0")
+    return t[:1] == "-" and (whole != "" or fraction != ""), whole, fraction
+
+
+def _compare_numbers(a: str, b: str) -> int:
+    """Compares two numbers written as `-?[0-9]+(\\.[0-9]+)?` digit by digit: -1, 0 or 1. O(n), never through a float."""
+    neg_a, whole_a, fraction_a = _number_key(a)
+    neg_b, whole_b, fraction_b = _number_key(b)
+    if neg_a != neg_b:
+        return -1 if neg_a else 1
+    x = (_b.len(whole_a), whole_a, fraction_a)
+    y = (_b.len(whole_b), whole_b, fraction_b)
+    if x == y:
+        return 0
+    return 1 if (x < y) == neg_a else -1
+
+
+def _signed(negative: bool, digits: str) -> str:
+    """Whole-number text without leading zeros; a zero has no sign."""
+    digits = digits.lstrip("0")
+    return "0" if digits == "" else "-" + digits if negative else digits
+
+
+def _increment(digits: str) -> str:
+    """`digits` plus one."""
+    head = digits.rstrip("9")
+    zeros = "0" * (_b.len(digits) - _b.len(head))
+    return "1" + zeros if head == "" else head[:-1] + _b.str(_b.int(head[-1]) + 1) + zeros
+
+
+def _to_units(t: str, s: int) -> str:
+    """R = round(t * 10^s), half away from zero, as whole-number text: what Postgres numeric(p, s) keeps, in units of
+    10^-s."""
+    whole, fraction = _split_number(t)
+    digits = whole + fraction
+    k = _b.len(whole) + s  # digits of R before any carry
+    if k < 0:
+        return "0"
+    kept = digits[:k].ljust(k, "0")
+    return _signed(t[:1] == "-", _increment(kept) if k < _b.len(digits) and digits[k] >= "5" else kept)
+
+
+def _is_multiple(t: str, s: int) -> bool:
+    """Whether t is a multiple of 10^-s: only zeros past the digits _to_units keeps."""
+    whole, fraction = _split_number(t)
+    return (whole + fraction)[_b.max(0, _b.len(whole) + s) :].strip("0") == ""
+
+
+def _next_unit(t: str, up: bool) -> str:
+    """The whole number next to `t` (from _to_units), up or down."""
+    if t == "0":
+        return "1" if up else "-1"
+    negative = t[0] == "-"
+    digits = t[1:] if negative else t
+    if negative != up:
+        return _signed(negative, _increment(digits))
+    head = digits.rstrip("0")
+    return _signed(negative, head[:-1] + _b.str(_b.int(head[-1]) - 1) + "9" * (_b.len(digits) - _b.len(head)))
+
+
+def _bad_limits(t: Scalar[_Any], settings: dict[str, _Any]) -> list[tuple[str, ...]]:
+    """The limits of a number field that no value can meet, each as the settings that may be to blame, most likely
+    first. A type with steps (whole numbers, or decimals with a precision) has a first and a last value inside its
+    limits, so those two are what must fit the type, and each other."""
+    low = "gt" if "gt" in settings else "gte"
+    high = "lt" if "lt" in settings else "lte"
+    sides = [k for k in (low, high) if k in settings]
+    if not sides:
+        return []
+    both = _b.len(sides) == 2
+    pair = (high, low, "scale", "precision")
+    open_ = low == "gt" or high == "lt"
+    if t._kind == "number":
+        if not both:
+            return []
+        lo, hi = settings[low], settings[high]
+        if t.name == _SINGLE:
+            lo, hi = _single(lo), _single(hi)
+        return [pair] if lo > hi or (open_ and lo == hi) else []
+    whole = _is_whole(t)
+    precision = settings.get("precision")
+    scale = settings.get("scale", 0)
+    if not whole and precision is None:
+        c = _compare_numbers(settings[low], settings[high]) if both else -1
+        return [pair] if c > 0 or (open_ and c == 0) else []
+    step = _b.min(scale, 0) if whole else scale  # values are multiples of 10^-step
+    wrong: list[tuple[str, ...]] = []
+    ends: list[str] = []
+    for side in sides:
+        text = _b.str(settings[side])
+        units = _to_units(text, step)
+        if side in ("gt", "lt"):
+            units = _next_unit(units, side == "gt")
+        ends.append(units)
+        # How long the end is in units of 10^-scale, as numeric(precision, scale) counts it.
+        digits = 0 if units == "0" else _b.len(units.removeprefix("-")) + scale - step
+        bad = not _is_multiple(text, step) or (precision is not None and digits > precision)
+        if whole and not bad:
+            value = units if units == "0" else units + "0" * -step
+            bad = _b.isinstance(t._check(value if t._kind == "text" else _b.int(value)), _Failure)
+        if bad:
+            wrong.append((side, "scale", "precision"))
+    if not wrong and both and _compare_numbers(ends[0], ends[1]) > 0:
+        wrong.append(pair)
+    return wrong
+
+
+def _keeps(f: _Field, name: str, limit: _Any, v: _Any) -> bool:
+    """Whether the clean value `v` of the field `f` keeps its limit `name`."""
+    if name[:4] == "min_":  # a str's len counts code points
+        return _b.len(v) >= limit
+    if name[:4] == "max_":
+        return _b.len(v) <= limit
+    c: float
+    if not _b.isinstance(limit, _b.str):
+        if f.type.name == _SINGLE:  # type: ignore[union-attr]
+            v, limit = _single(v), _single(limit)
+        c = (v > limit) - (v < limit)
+    elif f.precision is not None and name in ("gt", "lt"):
+        # With a precision Postgres rounds first, so an open limit is held against the rounded value: 0.001 is more
+        # than 0, but is kept as 0.00. (A value within `gte` or `lte` can't be rounded out of it: the limit is a
+        # multiple too.)
+        c = _compare_numbers(_to_units(v, f.scale), _to_units(limit, f.scale))
+    else:
+        c = _compare_numbers(v, limit)
+    return c > 0 if name == "gt" else c >= 0 if name == "gte" else c < 0 if name == "lt" else c <= 0
+
+
 class _Field:
     """A resolved field: kind "type" (a scalar and its settings), "model" (a full model name), "array" (`items`) or
     _LINK_KEYWORD (`to`, the full name of the table it points at; its value is an id, checked by `type`, the
     _ID_TYPE scalar). The settings validate reads are unpacked here once, at load."""
 
     __slots__ = ("kind", "nullable", "type", "settings", "allowed", "model", "target", "items", "to", "many", "one",
-                 "length", "values", "precision", "scale", "limited")
+                 "limits", "values", "precision", "scale", "limited")
 
     def __init__(self, kind: str, nullable: bool, *, type: Scalar[_Any] | None = None, settings: dict[str, _Any] | None = None,
                  allowed: frozenset[str] | None = None, model: str = "", items: _Field | None = None,
@@ -163,12 +367,12 @@ class _Field:
         self.many = many
         self.one = one
         s = {} if settings is None else settings
-        self.length = s.get("length")
+        self.limits = _b.tuple((name, s[name]) for name in _LIMITS if name in s)
         self.values = s.get("values")
         self.precision = s.get("precision")
         self.scale = s.get("scale", 0)
         # Whether validate has any setting to check after the type's own: a plain field skips those reads.
-        self.limited = self.length is not None or self.values is not None or self.precision is not None
+        self.limited = _b.len(self.limits) > 0 or self.values is not None or self.precision is not None
 
 
 def _public_field(f: _Field) -> Field:
@@ -438,7 +642,7 @@ class _Loader:
         elif kind == "model":
             base = _Field("model", False, model=target.name)
         elif target.name == "array":
-            base = _Field("array", False)
+            base = _Field("array", False, settings={})
         else:
             base = _Field("type", False, type=target, settings={})
         link = base.kind == _LINK_KEYWORD
@@ -448,10 +652,11 @@ class _Loader:
             v.failed = True
             return
         typ = base.type if base.kind == "type" else None
-        allowed: tuple[str, ...] = (self.cat.settings[typ.name] if typ is not None else ("items",) if base.kind == "array"
-                                    else _LINK_SETTINGS if link else ())
+        # The settings by the word a file writes for each: `max` is max_length on text and max_items on a list.
+        named = self.cat.settings[typ.name if typ is not None else "array"] if base.settings is not None else {}
+        more = ("items",) if base.kind == "array" else _LINK_SETTINGS if link else ()
         written: dict[_Any, _Any] = v.raw if _b.isinstance(v.raw, _b.dict) else {}
-        settings = _b.dict(base.settings) if typ is not None else None  # type: ignore[arg-type]
+        settings = None if base.settings is None else _b.dict(base.settings)
         nullable = base.nullable
         items = base.items
         values_set = base.allowed
@@ -472,9 +677,10 @@ class _Loader:
             if key == "type" or (key == _DB_KEY and v.up is None):
                 continue
             if key == "nullable":
-                if self.check_setting(None, v, key):
-                    nullable = written[key]
-            elif key not in allowed:
+                flag = self.check_setting(None, v, key, key)
+                if flag is not None:
+                    nullable = flag
+            elif key not in named and key not in more:
                 self.report(v.path(key), "unknown_setting")
             elif key == "items":
                 if v.items.failed:  # type: ignore[union-attr]
@@ -493,16 +699,17 @@ class _Loader:
                     many = flag
                 else:
                     one = flag
-            elif self.check_setting(typ, v, key):
-                value = written[key]
-                if _b.isinstance(value, _b.list):
-                    # A list setting (`values`) is copied, so the loaded models never alias the caller's data.
-                    value = _b.list(value)
-                    if key == "values":
-                        values_set = _b.frozenset(value)
-                elif _b.isinstance(value, _b.float):
-                    value = _b.int(value)  # an integral float (3.0) is the integer it holds
-                settings[key] = value  # type: ignore[index]
+            else:
+                name = named[key]
+                value = self.check_setting(typ, v, key, name)
+                if value is None:
+                    continue
+                if name == "values":
+                    values_set = _b.frozenset(value)
+                settings[name] = value  # type: ignore[index]
+                # A copy that writes `gt` leaves out the `gte` it would have copied, and so on.
+                if name in _TWINS and _TWINS[name] not in written:
+                    settings.pop(_TWINS[name], None)  # type: ignore[union-attr]
 
         def has(key: str) -> bool:
             # A written setting counts as present even when its value was refused, so it isn't also reported missing.
@@ -512,7 +719,7 @@ class _Loader:
             self.report(v.path(), "missing_setting", {"setting": "items"})
         if typ is not None and typ.name == "enum" and not has("values"):
             self.report(v.path(), "missing_setting", {"setting": "values"})
-        if "scale" in allowed and has("scale") and not has("precision"):
+        if "scale" in named and has("scale") and not has("precision"):
             self.report(v.path("scale"), "missing_setting", {"setting": "precision"})
         if link and to is None and not has("to"):
             self.report(v.path(), "missing_setting", {"setting": "to"})
@@ -522,13 +729,24 @@ class _Loader:
                 self.report(v.path("one"), "conflicting_setting", {"setting": "many"})
             else:
                 self.report(v.path("many"), "conflicting_setting", {"setting": "one"})
+        for opened, closed in (("gt", "gte"), ("lt", "lte")):
+            if opened in named and opened in written and closed in written:
+                self.report(v.path(closed), "conflicting_setting", {"setting": opened})
+        # Judged on the result too, and only once each setting is right by itself.
+        if settings and not failed and _b.len(self.problems) == before:
+            for fewest, most in _COUNTS:
+                if fewest in settings and most in settings and settings[fewest] > settings[most]:
+                    self.report(v.path("max" if "max" in written else "min"), "bad_setting")
+            # A limit no value can meet: on whichever setting written here makes it so.
+            for keys in _bad_limits(typ, settings) if typ is not None else ():
+                self.report(v.path(_b.next(k for k in keys if k in written)), "bad_setting")
         if failed or _b.len(self.problems) > before:
             v.failed = True
             return
         if typ is not None:
             v.field = _Field("type", nullable, type=typ, settings=settings, allowed=values_set)
         elif base.kind == "array":
-            v.field = _Field("array", nullable, items=items)
+            v.field = _Field("array", nullable, settings=settings, items=items)
         elif link:
             v.field = _Field(_LINK_KEYWORD, nullable, type=base.type, to=to, many=many, one=one)
         else:
@@ -567,17 +785,23 @@ class _Loader:
         self.report(v.path("to"), code)
         return None
 
-    def check_setting(self, typ: Scalar[_Any] | None, v: _Def, key: str) -> bool:
-        """Checks the value v's `key` holds against its `_PARAM_RULES` rule; reports and returns False when refused."""
-        rule = _PARAM_RULES[key]
+    def check_setting(self, typ: Scalar[_Any] | None, v: _Def, key: str, name: str) -> _Any:
+        """Checks the value v's `key` holds against the `_PARAM_RULES` rule of the setting `name`: the value to keep (a
+        list is copied, so the loaded models never alias the caller's data), or None once reported."""
+        rule = _PARAM_RULES[name]
         value = v.raw[key]
         kind = rule["kind"]
-        if kind == "boolean":
+        if kind == "value":
+            value = _limit_of(typ, value)  # type: ignore[arg-type]
+            ok = value is not None
+        elif kind == "boolean":
             ok = _b.isinstance(value, _b.bool)
         elif kind == "integer":
             lo = rule["minimum"]
             hi = rule["maximum"]
             ok = _is_integer(value) and (lo is None or value >= lo) and (hi is None or value <= hi)
+            if ok:
+                value = _b.int(value)  # an integral float (3.0) is the integer it holds
         elif kind == "array":
             least = rule["minItems"]
             ok = _b.isinstance(value, _b.list) and (least is None or _b.len(value) >= least)
@@ -594,12 +818,13 @@ class _Loader:
                     else:
                         self.report(v.path(key, i), "bad_setting")
                         ok = False
-                return ok
+                return _b.list(value) if ok else None
         else:
             raise _b.ValueError(f'Setting "{key}" has unknown kind "{kind}"')
         if not ok:
             self.report(v.path(key), "bad_setting")
-        return ok
+            return None
+        return value
 
     def depths(self) -> None:
         """4. Nesting depth: the longest chain of levels, where each model and each `items` is one level (acyclic now:
@@ -754,9 +979,9 @@ class _Run:
                 self.failure(t, r, _at(up, seg), kind == _LINK_KEYWORD)
                 return None
             if f.limited:
-                length = f.length
-                if length is not None and _b.len(r) > length:  # a str's len counts code points
-                    self.report(_at(up, seg), Reason.TOO_LONG, {"type": t.name, "max": length})
+                for name, limit in f.limits:
+                    if not _keeps(f, name, limit, r):
+                        self.report(_at(up, seg), name, {"type": t.name, "limit": limit})
                 if f.allowed is not None and r not in f.allowed:
                     self.report(_at(up, seg), "not_allowed", {"type": t.name, "values": _b.list(f.values)})  # type: ignore[arg-type]
                 if f.precision is not None and not _fits_numeric(r, f.precision, f.scale):
@@ -774,6 +999,9 @@ class _Run:
         if not _b.isinstance(v, _b.list):
             self.report(at, "not_list")
             return None
+        for name, limit in f.limits:
+            if not _keeps(f, name, limit, v):
+                self.report(at, name, {"type": kind, "limit": limit})
         items: _Field = f.items  # type: ignore[assignment]
         walk = self.walk
         return [walk(items, x, at, i) for i, x in _b.enumerate(v)]

@@ -250,20 +250,36 @@ test("dist: every setting a type takes reaches its column", () => {
     assert.deepEqual(scalars.types.decimal.postgres.typmods, ["precision", "scale"], "Postgres's typmod order");
     assert.equal(pgColumn(scalars.types.decimal, { precision: 12, scale: 2 }, "total"), `numeric(12, 2) CHECK ("total" NOT IN ('NaN', 'Infinity', '-Infinity'))`);
     assert.equal(pgColumn(scalars.types.decimal, {}, "total"), "scalars.decimal");
-    assert.equal(pgColumn(scalars.types.string, { length: 3 }, "name"), `scalars.string CHECK (char_length("name") <= 3)`);
+    assert.equal(pgColumn(scalars.types.string, { max_length: 3 }, "name"), `scalars.string CHECK (char_length("name") <= 3)`);
+    assert.equal(pgColumn(scalars.types.float32, { gt: 0.1 }, "f"), `scalars.float32 CHECK ("f" > '0.1'::real)`);
 });
 
 // Per type with settings: sample settings, and inputs beyond the examples. `stored` pins what Postgres keeps when it
 // rounds instead of refusing; `lenient` pins input the field refuses but the column rounds into range before its CHECK
 // runs (Postgres's own parser, like its uuid braces).
 const SETTING_SAMPLES = {
-    string: [{ settings: { length: 3 }, inputs: ["abc", "é😀a", "abcd", "abc  ", "ab "] }],
+    string: [{ settings: { min: 2, max: 3 }, inputs: ["abc", "é😀a", "abcd", "abc  ", "ab ", "a", "😀", ""] }],
+    text: [{ settings: { min: 1 }, inputs: ["", " ", "a\nb"] }],
+    array: [{ settings: { items: { type: "any", nullable: true }, min: 1, max: 2 }, inputs: [[], [1], [[1, 2, 3], null], [1, 2, 3]] }],
+    object: [{ settings: { min: 1, max: 2 }, inputs: [{}, { a: null }, { a: 1, b: { c: 1, d: 2, e: 3 } }, { a: 1, b: 2, c: 3 }] }],
+    ...Object.fromEntries(["int8", "int16", "int32", "uint8", "uint16", "uint32", "port", "unix_time"].map((t) => [t, [
+        { settings: { gt: 3, lte: 100 }, inputs: [3, 4, 100, 101] }, { settings: { gte: 3, lt: 100 }, inputs: [2, 3, 99, 100] },
+    ]])),
+    int64: [{ settings: { gt: "9007199254740992", lte: "9223372036854775806" }, inputs: ["9007199254740992", "9007199254740993", "9223372036854775806", "9223372036854775807", "-5"] }],
+    float64: [{ settings: { gt: 0.1, lt: 1e21 }, inputs: [0.1, 0.10000000000000002, 1e21, 9e20, -1] }],
+    float32: [{ settings: { gte: -1.5, lte: 0.1 }, inputs: [0.1, 0.100000002, 0.10000001, -1.5, -1.6] }, { settings: { gt: 0.1 }, inputs: [0.1, 0.100000002, 0.10000001] }],
     decimal: [
         { settings: { precision: 4, scale: 1 }, inputs: ["123.4", "-999.9", "999.96", "12345", "0.05", "NaN"], stored: { "1.25": "1.3" } },
         { settings: { precision: 3 }, inputs: ["999", "1000", "-0.5"], stored: { "12.5": "13" } },
+        { settings: { gt: "0", lte: "9999.99" }, inputs: ["0", "-0.00", "0.0000000000000000000001", "9999.990", "9999.9900000000000000001", "-1"] },
+        { settings: { precision: 6, scale: 2, gt: "0", lt: "10" }, inputs: ["0.004", "0.005", "9.994", "9.995", "0", "10"], stored: { "0.005": "0.01" } },
+        // The one place where the field is stricter than the column: what was sent is over the limit, what is kept isn't.
+        { settings: { precision: 6, scale: 2, gte: "0.10", lte: "0.99" }, inputs: ["0.10", "0.09", "0.99", "1"], lenient: { "0.994": "0.99", "0.095": "0.10" } },
     ],
-    decimal128: [{ settings: { precision: 5, scale: -2 }, inputs: ["9999949", "9999950", "-50"], stored: { "1234567": "1234600" } }],
-    uint64: [{ settings: { precision: 20 }, inputs: ["18446744073709551615", "18446744073709551616", "-1"], lenient: { "1.5": "2" } }],
+    decimal128: [{ settings: { precision: 5, scale: -2 }, inputs: ["9999949", "9999950", "-50"], stored: { "1234567": "1234600" } },
+        { settings: { precision: 5, scale: -2, gt: "100", lt: "1000" }, inputs: ["149", "150", "949", "950"], stored: { "150": "200" } }],
+    uint64: [{ settings: { precision: 20 }, inputs: ["18446744073709551615", "18446744073709551616", "-1"], lenient: { "1.5": "2" } },
+        { settings: { gte: 1, lt: "18446744073709551615" }, inputs: ["0", "1", "18446744073709551614", "18446744073709551615"] }],
     date_time: [{ settings: { fractional_seconds: 0 }, inputs: ["infinity"], stored: { "2026-08-16T14:30:00.6Z": "2026-08-16 14:30:01+00" } }],
     date_time_local: [{ settings: { fractional_seconds: 3 }, inputs: ["infinity"], stored: { "2026-08-16T14:30:00.12345": "2026-08-16 14:30:00.123" } }],
     time: [{ settings: { fractional_seconds: 0 }, inputs: [] }],
@@ -282,13 +298,14 @@ test("a column built by the rule accepts what the field accepts and refuses what
             const { models } = loadModels({ app: { m: { $kind: "embedded", f: { type: t.name, ...settings } } } }, scalars);
             const model = models.get("app:m");
             const table = `${t.name}_${i}`;
-            await pg.exec(`CREATE TABLE ${table} (f ${pgColumn(t, settings, "f")})`);
+            await pg.exec(`CREATE TABLE ${table} (f ${pgColumn(t, model.fields.get("f").settings, "f")})`);
             const all = [...new Set([...t.examples.valid, ...t.examples.invalid, ...inputs, ...Object.keys(stored)])];
             for (const v of all) {
                 const r = validateModel(model, { f: v });
                 const label = `${t.name} ${JSON.stringify(settings)} ${JSON.stringify(v)}`;
                 if (!r.ok && !inputs.includes(v)) continue; // the type's own invalid examples: the domain tests cover them
-                const arg = r.ok ? r.value.f : v;
+                const clean = r.ok ? r.value.f : v;
+                const arg = t.postgres.type === "jsonb" ? JSON.stringify(clean) : clean;
                 const ok = await pg.query(`INSERT INTO ${table} VALUES ($1) RETURNING f::text AS f`, [arg]).then((q) => q.rows[0].f, () => null);
                 assert.equal(ok !== null, r.ok, `${label}: reference ${r.ok ? "accepts" : "refuses"}, column ${ok !== null ? "accepts" : "refuses"}`);
                 if (v in stored) assert.equal(ok, stored[v], `${label} is stored rounded`);

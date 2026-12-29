@@ -50,13 +50,68 @@ $defs:
     gs1_gtin: https://www.gs1.org/standards/id-keys/gtin
     gs1_gln: https://www.gs1.org/standards/id-keys/gln
   params:
-    length:
+    min_length:
       type: integer
+      written: min
       minimum: 1
       maximum: 10485760
       level: core
-      description: 'Most characters a value may have; omitted means unlimited. HTML: maxlength. Postgres: CHECK
-        (char_length(column) <= n), not varchar(n), which cuts trailing spaces instead of refusing.'
+      description: 'Fewest characters a value may have, written "min"; omitted means no limit. HTML: minlength. Postgres: CHECK (char_length(column) >= n).'
+    max_length:
+      type: integer
+      written: max
+      minimum: 1
+      maximum: 10485760
+      level: core
+      description: 'Most characters a value may have, written "max"; omitted means no limit. HTML: maxlength. Postgres: CHECK (char_length(column) <= n), not varchar(n), which cuts trailing spaces instead of refusing.'
+    min_items:
+      type: integer
+      written: min
+      minimum: 1
+      maximum: 10485760
+      level: core
+      description: 'Fewest items a value may have, written "min"; omitted means no limit. Postgres: CHECK (jsonb_array_length(column) >= n).'
+    max_items:
+      type: integer
+      written: max
+      minimum: 1
+      maximum: 10485760
+      level: core
+      description: 'Most items a value may have, written "max"; omitted means no limit. Postgres: CHECK (jsonb_array_length(column) <= n).'
+    min_keys:
+      type: integer
+      written: min
+      minimum: 1
+      maximum: 10485760
+      level: core
+      description: 'Fewest keys a value may have, written "min"; omitted means no limit. Postgres: CHECK (scalars.count_keys(column) >= n).'
+    max_keys:
+      type: integer
+      written: max
+      minimum: 1
+      maximum: 10485760
+      level: core
+      description: 'Most keys a value may have, written "max"; omitted means no limit. Postgres: CHECK (scalars.count_keys(column) <= n).'
+    gt:
+      type: value
+      level: core
+      description: 'A value must be more than this one, itself a value of the type; not together with "gte". Postgres: CHECK
+        (column > limit).'
+    gte:
+      type: value
+      level: core
+      description: 'A value must be at least this one, itself a value of the type; not together with "gt". HTML: min. Postgres: CHECK
+        (column >= limit).'
+    lt:
+      type: value
+      level: core
+      description: 'A value must be less than this one, itself a value of the type; not together with "lte". Postgres: CHECK
+        (column < limit).'
+    lte:
+      type: value
+      level: core
+      description: 'A value must be at most this one, itself a value of the type; not together with "lt". HTML: max. Postgres: CHECK
+        (column <= limit).'
     precision:
       type: integer
       minimum: 1
@@ -99,6 +154,16 @@ $defs:
     not_list: Must be a list.
     too_long: At most {max} characters.
     not_allowed: 'Must be one of: {values}.'
+    min_length: At least {limit} characters.
+    max_length: At most {limit} characters.
+    min_items: At least {limit} items.
+    max_items: At most {limit} items.
+    min_keys: At least {limit} keys.
+    max_keys: At most {limit} keys.
+    gt: Must be more than {limit}.
+    gte: Must be at least {limit}.
+    lt: Must be less than {limit}.
+    lte: Must be at most {limit}.
     too_many_digits: Too many digits for precision {precision}, scale {scale}.
     duplicate: Listed twice.
     not_id: Must be an id.
@@ -120,7 +185,7 @@ $defs:
   reasons:
     wrong_kind: Not the type's primitive kind (TS, Python and models only; Go and Rust are typed by their signatures).
     malformed: Text that isn't well-formed Unicode (a lone surrogate).
-    too_long: More code points than the type's maxLength (or a field's length).
+    too_long: More code points than the type's maxLength .
     too_short: Fewer code points than the type's minLength.
     pattern: 'Doesn''t match the type''s pattern.'
     out_of_range: Below minimum, above maximum, or a non-finite number.
@@ -145,7 +210,8 @@ string:
     - varchar
   type: string
   params:
-    - length
+    - min_length
+    - max_length
   examples:
     valid:
       - hello
@@ -155,8 +221,7 @@ string:
       - null
   standard: JSON Schema 2020-12
   docs: json_schema_validation
-  details: 'Single-line text where a length bound is meaningful: names, titles, labels. Prefer text when there is no
-    maximum, and enum when the values form a closed set.'
+  details: 'Single-line text: names, titles, labels. Prefer text for prose, and enum when the values form a closed set.'
 text:
   level: core
   label: Long text
@@ -166,6 +231,9 @@ text:
     - long_text
     - paragraph
   type: string
+  params:
+    - min_length
+    - max_length
   examples:
     valid:
       - unbounded multi-line body
@@ -177,7 +245,7 @@ text:
         - text
   standard: JSON Schema 2020-12
   docs: json_schema_validation
-  details: 'Unbounded prose: article bodies, comments, logs. Prefer string when a length limit is part of the contract.'
+  details: 'Prose of any length: article bodies, comments, logs. Prefer string for a single line.'
 boolean:
   level: core
   label: Yes or no
@@ -210,6 +278,11 @@ int32:
   format: int32
   minimum: -2147483648
   maximum: 2147483647
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 42
@@ -234,6 +307,11 @@ int64:
   format: int64
   pattern: '^-?[0-9]+$'
   check: int64_range
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - '9007199254740993'
@@ -264,6 +342,11 @@ float64:
     - double
   type: number
   format: double
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 3.141592653589793
@@ -289,6 +372,10 @@ decimal:
   params:
     - precision
     - scale
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - '1234.56'
@@ -312,6 +399,9 @@ object:
     - dict
     - record
   type: object
+  params:
+    - min_keys
+    - max_keys
   examples:
     valid:
       - key: value
@@ -332,6 +422,9 @@ array:
   aliases:
     - list
   type: array
+  params:
+    - min_items
+    - max_items
   examples:
     valid:
       - - 1
@@ -979,6 +1072,11 @@ int8:
   format: int8
   minimum: -128
   maximum: 127
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - -7
@@ -1003,6 +1101,11 @@ int16:
   format: int16
   minimum: -32768
   maximum: 32767
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 1024
@@ -1025,6 +1128,11 @@ uint8:
   format: uint8
   minimum: 0
   maximum: 255
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 200
@@ -1048,6 +1156,11 @@ uint16:
   format: uint16
   minimum: 0
   maximum: 65535
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 8080
@@ -1072,6 +1185,11 @@ uint32:
   format: uint32
   minimum: 0
   maximum: 4294967295
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 3000000000
@@ -1097,6 +1215,10 @@ uint64:
   params:
     - precision
     - scale
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - '18446744073709551615'
@@ -1124,6 +1246,11 @@ float32:
     - real
     - single
   format: float
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 3.14
@@ -1146,6 +1273,10 @@ decimal128:
   params:
     - precision
     - scale
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - '1234.567890123456789012345678901234'
@@ -1196,6 +1327,11 @@ unix_time:
   format: unixtime
   minimum: -9007199254740991
   maximum: 9007199254740991
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 1786000000
@@ -1581,6 +1717,11 @@ port:
   format: uint16
   minimum: 0
   maximum: 65535
+  params:
+    - gt
+    - gte
+    - lt
+    - lte
   examples:
     valid:
       - 5432

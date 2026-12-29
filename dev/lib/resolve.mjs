@@ -136,6 +136,8 @@ export function resolve({ core, targets }) {
         for (const p of t.params ?? []) {
             if (!params[p]) throw new Error(`Type "${name}" names unknown param "${p}"`);
         }
+        const words = (t.params ?? []).map((p) => params[p].written ?? p);
+        if (new Set(words).size !== words.length) throw new Error(`Type "${name}" takes two params written the same: ${words.join(", ")}`);
         // Float text differs by language, so digit counts can't agree.
         if (t.type !== "string" && t.params?.some((p) => p === "precision" || p === "scale")) {
             throw new Error(`Type "${name}" is ${t.type}, not text, so it can't take precision or scale`);
@@ -162,7 +164,7 @@ export function resolve({ core, targets }) {
         const typmods = mapped.filter((p) => pgParams[p].typmod);
         const checks = mapped.filter((p) => pgParams[p].check);
         if (typmods.length) t.postgres.typmods = typmods;
-        if (checks.length) t.postgres.checks = Object.fromEntries(checks.map((p) => [p, pgParams[p].check]));
+        if (checks.length) t.postgres.checks = Object.fromEntries(checks.map((p) => [p, pgParams[p].check.replaceAll("{type}", t.postgres.type)]));
         out[name] = applyGenerated(t);
     }
     return out;
