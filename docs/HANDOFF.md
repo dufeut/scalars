@@ -1,12 +1,12 @@
 # Handoff
 
-State of the project for whoever picks it up next. Last updated 2026-12-29, with 0.13.0 built and not tagged yet.
+State of the project for whoever picks it up next. Last updated 2026-12-29, with 0.13.0 tagged.
 
 **Keep this file current:** after every big event (a release, a merged feature, a CI break and its fix, a finished review), update this handoff and commit it as its own `docs(handoff)` commit, without waiting to be asked.
 
 ## Where things stand
 
-- **0.13.0** (2026-12-29; a minor bump, breaking; not tagged yet, which needs the owner's word): limits on a field. The design and plan are `docs/superpowers/specs/2026-12-29-limits-design.md` and `docs/superpowers/plans/2026-12-29-limits.md`.
+- **0.13.0** (2026-12-29; a minor bump, breaking; pushed and tagged `v0.13.0` after CI passed): limits on a field. The design and plan are `docs/superpowers/specs/2026-12-29-limits-design.md` and `docs/superpowers/plans/2026-12-29-limits.md`.
   - `gt`, `gte`, `lt`, `lte` on the fourteen number types; `min`, `max` on `string`, `text`, `array` and `object`, each a setting with an exact name (`max_items`) and the word a file writes (`written` in `$meta.params`). The loaders turn the word into the name once; nothing after that knows the word. `length` is gone, without a special error: nobody else uses it yet.
   - `badLimits` in `dev/lib/models.mjs` turns `gt` and `lt` into the first and last value inside them, for types with steps (whole numbers, decimals with a precision), and checks that those fit the type and each other.
   - With a precision, `gt` and `lt` are held against the rounded value and `gte` and `lte` against the sent one. The first keeps `validate` from passing what the column refuses (0.001 with `gt: "0"`); the second is stricter than the column on purpose.
