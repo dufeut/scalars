@@ -1,6 +1,6 @@
 # Limits on a field: `gt`, `gte`, `lt`, `lte`, `min`, `max`
 
-Status: waits for the owner's review. Nothing is built.
+Status: approved by the owner on 2026-12-29. Nothing is built yet. Nothing here cares for files of earlier versions.
 
 ## Why
 
@@ -37,23 +37,22 @@ filters of an API (`?price=gt.0`). A count is a whole number, so `min` and `max`
 - A type that takes no such setting refuses it, as today. So a number that becomes a text can't keep a limit that then
   means something else: it must be chosen again.
 
-**`length` goes.** `max` says the same. A file that has it is refused with a message that says so. No
-file needs both spellings, since only the owner's test projects use it.
+**`length` goes.** `max` says the same. A file that has it is refused like any unknown setting.
 
 ## What people read
 
+Inside, each limit has an exact name, and that is also the code of its problem:
+
 | Code | Message |
 | --- | --- |
-| `too_small` | `Must be more than {gt}.` or `Must be at least {gte}.` |
-| `too_large` | `Must be less than {lt}.` or `Must be at most {lte}.` |
-| `too_short`, `too_long` | `At least {min} characters.`, `At most {max} characters.` |
-| `too_few`, `too_many` | `At least {min} items.`, `At most {max} items.`; `keys` for an object |
+| `gt`, `gte` | `Must be more than {limit}.`, `Must be at least {limit}.` |
+| `lt`, `lte` | `Must be less than {limit}.`, `Must be at most {limit}.` |
+| `min_length`, `max_length` | `At least {limit} characters.`, `At most {limit} characters.` |
+| `min_items`, `max_items` | `At least {limit} items.`, `At most {limit} items.` |
+| `min_keys`, `max_keys` | `At least {limit} keys.`, `At most {limit} keys.` |
 
-A code has one message today, so each form gets a code of its own where the words differ; the plan names them.
-Each problem carries the limit, so a translation needs nothing else.
-
-`fields()` gives the limits by exact names (`gt`, `min_length`, `max_items`, `max_keys`, …). A program that makes a form
-or a database needn't know which types count what. HTML gets `min`, `max`, `minlength` and `maxlength` where they
+What a type refuses by itself keeps its own codes (`too_long`, `out_of_range`). `fields()` gives the limits by these
+exact names too, so a program that makes a form or a database needn't know which types count what. HTML gets `min`, `max`, `minlength` and `maxlength` where they
 mean the same.
 
 ## What needs care
