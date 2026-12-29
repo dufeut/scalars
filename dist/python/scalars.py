@@ -559,8 +559,8 @@ def _limit_of(t: Scalar[_Any], value: _Any) -> _Any:
         f = _single(r)
         if not _math.isfinite(f) or (f == 0) != (r == 0):
             return None
-    if _b.isinstance(r, _b.float) and r.is_integer() and _b.abs(r) <= _SAFE:
-        return _b.int(r)  # an integral float (3.0) is the integer it holds, and never -0
+    if _b.isinstance(r, _b.float) and r.is_integer() and _b.abs(r) < 1e21:
+        return _b.int(r)  # as JavaScript writes it: an integral float (3.0) is the integer it holds, and never -0
     return r
 
 

@@ -26,11 +26,12 @@ pub struct Meta {
     pub check: Option<&'static str>,
 }
 
-/// The limits of one setting in $meta.params. A limit it does not have is None.
+/// The rule of one setting in $meta.params, and the word a models file writes for it. A limit it does not have is None.
 #[derive(Debug)]
 struct ParamRule {
     name: &'static str,
-    kind: &'static str,
+    kind: &'static str, // "value": one of the field's own type
+    written: &'static str,
     minimum: Option<i64>,
     maximum: Option<i64>,
     min_items: Option<usize>,

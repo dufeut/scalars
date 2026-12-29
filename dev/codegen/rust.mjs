@@ -6,7 +6,7 @@ import { DB_KEY, ID_FIELD, ID_TYPE, KINDS, KIND_KEY, KIND_NOTES, LINK_KEYWORD, M
 
 /** Names the engine defines and the statics it uses, so no type may take them (only upper-case ones can meet a type). */
 export const RESERVED_RUST = [
-    "META", "ALL", "INDEX", "WS", "PARAM_RULES", "ERRORS", "MAX_DEPTH", "ID_FIELD", "ID_TYPE", "LINK_KEYWORD", "KIND_KEY",
+    "SIDES", "COUNTS", "SINGLE", "MAX_SAFE", "META", "ALL", "INDEX", "WS", "PARAM_RULES", "ERRORS", "MAX_DEPTH", "ID_FIELD", "ID_TYPE", "LINK_KEYWORD", "KIND_KEY",
     "DB_KEY",
     "Kind", "lookup",
     "models", "Models", "Model", "ModelKind", "ModelError", "ModelsError", "Problem", "Field",
@@ -117,7 +117,7 @@ function record(m, id, ids) {
 function tables(meta) {
     const opt = (n) => (n === null ? "None" : `Some(${n})`);
     const rules = Object.entries(paramRules(meta)).map(([name, r]) =>
-        `    ParamRule {\n        name: ${str(name)},\n        kind: ${str(r.kind)},\n        minimum: ${opt(r.minimum)},\n        maximum: ${opt(r.maximum)},\n        min_items: ${opt(r.minItems)},\n        max_item_bytes: ${opt(r.maxItemBytes)},\n    },\n`);
+        `    ParamRule {\n        name: ${str(name)},\n        kind: ${str(r.kind)},\n        written: ${str(r.written)},\n        minimum: ${opt(r.minimum)},\n        maximum: ${opt(r.maximum)},\n        min_items: ${opt(r.minItems)},\n        max_item_bytes: ${opt(r.maxItemBytes)},\n    },\n`);
     const errors = Object.entries(meta.errors).map(([code, text]) => {
         const one = `    (${str(code)}, ${str(text)})`; // rustfmt breaks a tuple wider than 60 inside its parentheses
         return one.length - 6 <= 60 ? `${one},\n` : `    (\n        ${str(code)},\n        ${str(text)},\n    ),\n`;

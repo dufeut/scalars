@@ -100,6 +100,8 @@ func fill(text, code string, params map[string]any) string {
 			b.WriteString(v)
 		case int64:
 			b.WriteString(strconv.FormatInt(v, 10))
+		case float64:
+			b.WriteString(numberText(v))
 		case []string:
 			b.WriteString(strings.Join(v, ", "))
 		default:
@@ -204,6 +206,7 @@ func parseRef(s string) (domain, name, field string, ok bool) {
 type typeInfo struct {
 	scalar any
 	meta   *Meta
+	named  map[string]string // the word a file writes -> the setting
 }
 
 // catalogue is built on the first Models call, not at program start.
@@ -221,16 +224,20 @@ var (
 var linkSettings = []string{"to", "many", "one"}
 
 func buildCatalogue() {
-	catalogue.types = make(map[string]*typeInfo, len(All))
-	for _, m := range All {
-		catalogue.types[m.Name] = &typeInfo{Lookup(m.Name), m}
-	}
-	catalogue.idField = &field{kind: kindType, nullable: true, typ: catalogue.types[idType], settings: map[string]any{}}
-	catalogue.idField.unpack()
 	catalogue.rules = make(map[string]*paramRule, len(paramRules))
 	for i := range paramRules {
 		catalogue.rules[paramRules[i].name] = &paramRules[i]
 	}
+	catalogue.types = make(map[string]*typeInfo, len(All))
+	for _, m := range All {
+		named := make(map[string]string, len(m.Params))
+		for _, p := range m.Params {
+			named[catalogue.rules[p].written] = p
+		}
+		catalogue.types[m.Name] = &typeInfo{Lookup(m.Name), m, named}
+	}
+	catalogue.idField = &field{kind: kindType, nullable: true, typ: catalogue.types[idType], settings: map[string]any{}}
+	catalogue.idField.unpack()
 	catalogue.errors = make(map[string]string, len(errorTemplates))
 	for _, e := range errorTemplates {
 		catalogue.errors[e.code] = e.text
@@ -288,6 +295,350 @@ func check(t any, v any) (any, Reason) {
 	return nil, ReasonWrongKind
 }
 
+// twinOf is the other limit on the same side, which a field can't have as well, or "".
+func twinOf(name string) string {
+	switch name {
+	case "gt":
+		return "gte"
+	case "gte":
+		return "gt"
+	case "lt":
+		return "lte"
+	case "lte":
+		return "lt"
+	}
+	return ""
+}
+
+// counts are the pairs of settings that count something: the fewest, the most.
+var counts = [...][2]string{{"min_length", "max_length"}, {"min_items", "max_items"}, {"min_keys", "max_keys"}}
+
+// limitNames are the settings that limit a value, in the order Validate looks at them.
+var limitNames = [...]string{"min_length", "max_length", "min_items", "max_items", "min_keys", "max_keys", "gt", "gte", "lt", "lte"}
+
+// singleType is compared as 32-bit numbers: the nearest one to 0.1 isn't the nearest 64-bit one.
+const singleType = "float32"
+
+// maxSafe is the largest whole number every JSON parser reads alike.
+const maxSafe = 1<<53 - 1
+
+// limit is one limit of a field; at is an int64, a float64 or a number's text, as in settings.
+type limit struct {
+	name string
+	at   any
+}
+
+// limitOf is a gt, gte, lt or lte as kept: a clean value of t (an int64, a float64 or a number's text), or false when
+// it isn't one.
+func limitOf(t *typeInfo, value any) (any, bool) {
+	// A type that travels as text also takes a whole number, as long as every JSON parser reads it alike.
+	if _, isText := t.scalar.(*TextScalar); isText {
+		if _, isNumber := value.(float64); isNumber {
+			n, ok := modelInt(value)
+			if !ok || n < -maxSafe || n > maxSafe {
+				return nil, false
+			}
+			value = strconv.FormatInt(n, 10)
+		}
+	}
+	r, reason := check(t.scalar, value)
+	if reason != "" {
+		return nil, false
+	}
+	switch r := r.(type) {
+	case string:
+		return r, r == value
+	case float64:
+		if t.meta.Name == singleType {
+			f := float32(r)
+			if math.IsInf(float64(f), 0) || (f == 0) != (r == 0) {
+				return nil, false
+			}
+		}
+		if r == 0 {
+			r = 0 // never -0
+		}
+		return r, true
+	}
+	return r, true
+}
+
+// numberText is a float as JavaScript writes it, so a message reads the same in every language: 0.1, 1e+21, 1.5e-7.
+func numberText(v float64) string {
+	if v == 0 {
+		return "0"
+	}
+	if a := math.Abs(v); a >= 1e-6 && a < 1e21 {
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	s := strconv.FormatFloat(v, 'e', -1, 64)
+	// Go writes at least two digits of an exponent: 1e-07.
+	if i := strings.IndexByte(s, 'e') + 2; s[i] == '0' {
+		s = s[:i] + s[i+1:]
+	}
+	return s
+}
+
+// splitNumber gives a number's digits before and after its point, its sign left out.
+func splitNumber(t string) (whole, fraction string) {
+	whole, fraction, _ = strings.Cut(strings.TrimPrefix(t, "-"), ".")
+	return whole, fraction
+}
+
+// compareNumbers compares two numbers written as `-?[0-9]+(\.[0-9]+)?` digit by digit: -1, 0 or 1. O(n), and never
+// through a float.
+func compareNumbers(a, b string) int {
+	wholeA, fractionA := splitNumber(a)
+	wholeB, fractionB := splitNumber(b)
+	// Without the zeros that say nothing; a zero is never negative.
+	wholeA, wholeB = strings.TrimLeft(wholeA, "0"), strings.TrimLeft(wholeB, "0")
+	fractionA, fractionB = strings.TrimRight(fractionA, "0"), strings.TrimRight(fractionB, "0")
+	negative := a[0] == '-' && (wholeA != "" || fractionA != "")
+	if negative != (b[0] == '-' && (wholeB != "" || fractionB != "")) {
+		if negative {
+			return -1
+		}
+		return 1
+	}
+	c := len(wholeA) - len(wholeB)
+	if c == 0 {
+		c = strings.Compare(wholeA, wholeB)
+	}
+	if c == 0 {
+		c = strings.Compare(fractionA, fractionB)
+	}
+	switch {
+	case c == 0:
+		return 0
+	case (c < 0) == negative:
+		return 1
+	}
+	return -1
+}
+
+// signed is whole-number text without leading zeros; a zero has no sign.
+func signed(negative bool, digits string) string {
+	digits = strings.TrimLeft(digits, "0")
+	switch {
+	case digits == "":
+		return "0"
+	case negative:
+		return "-" + digits
+	}
+	return digits
+}
+
+// increment is digits plus one.
+func increment(digits string) string {
+	head := strings.TrimRight(digits, "9")
+	zeros := strings.Repeat("0", len(digits)-len(head))
+	if head == "" {
+		return "1" + zeros
+	}
+	last := len(head) - 1
+	return head[:last] + string(head[last]+1) + zeros
+}
+
+// toUnits is R = round(t * 10^s), half away from zero, as whole-number text: what Postgres numeric(p, s) keeps, in
+// units of 10^-s.
+func toUnits(t string, s int) string {
+	whole, fraction := splitNumber(t)
+	all := whole + fraction
+	k := len(whole) + s // digits of R before any carry
+	if k < 0 {
+		return "0"
+	}
+	kept := all[:min(k, len(all))] + strings.Repeat("0", max(0, k-len(all)))
+	if k < len(all) && all[k] >= '5' {
+		kept = increment(kept)
+	}
+	return signed(t[0] == '-', kept)
+}
+
+// isMultiple reports whether t is a multiple of 10^-s: only zeros past the digits toUnits keeps.
+func isMultiple(t string, s int) bool {
+	whole, fraction := splitNumber(t)
+	all := whole + fraction
+	return strings.Trim(all[min(len(all), max(0, len(whole)+s)):], "0") == ""
+}
+
+// nextUnit is the whole number next to t (from toUnits), up or down.
+func nextUnit(t string, up bool) string {
+	if t == "0" {
+		if up {
+			return "1"
+		}
+		return "-1"
+	}
+	negative := t[0] == '-'
+	digits := strings.TrimPrefix(t, "-")
+	if negative != up {
+		return signed(negative, increment(digits))
+	}
+	head := strings.TrimRight(digits, "0")
+	last := len(head) - 1
+	return signed(negative, head[:last]+string(head[last]-1)+strings.Repeat("9", len(digits)-len(head)))
+}
+
+// badLimits finds the limits of a number field that no value can meet, each as the settings that may be to blame, most
+// likely first. A type with steps (whole numbers, or decimals with a precision) has a first and a last value inside its
+// limits, so those two are what must fit the type, and each other.
+func badLimits(t *typeInfo, settings map[string]any) [][]string {
+	low, high := "gte", "lte"
+	lo, hasLow := settings["gt"]
+	hi, hasHigh := settings["lt"]
+	open := hasLow || hasHigh
+	if hasLow {
+		low = "gt"
+	} else {
+		lo, hasLow = settings["gte"]
+	}
+	if hasHigh {
+		high = "lt"
+	} else {
+		hi, hasHigh = settings["lte"]
+	}
+	both := hasLow && hasHigh
+	pair := []string{high, low, "scale", "precision"}
+	text, isText := t.scalar.(*TextScalar)
+	switch t.scalar.(type) {
+	case *NumberScalar:
+		if both {
+			if c := compareFloats(t, lo.(float64), hi.(float64)); c > 0 || (open && c == 0) {
+				return [][]string{pair}
+			}
+		}
+		return nil
+	case *TextScalar, *IntScalar:
+	default:
+		return nil
+	}
+	// Whole values only; a type that travels as text has a point in its pattern if not.
+	whole := !isText || !strings.Contains(text.pattern, `\.`)
+	precision, _ := settings["precision"].(int64)
+	scale64, _ := settings["scale"].(int64)
+	scale := int(scale64)
+	if !whole && precision == 0 {
+		if both {
+			if c := compareNumbers(lo.(string), hi.(string)); c > 0 || (open && c == 0) {
+				return [][]string{pair}
+			}
+		}
+		return nil
+	}
+	step := scale // values are multiples of 10^-step
+	if whole {
+		step = min(scale, 0)
+	}
+	var wrong [][]string
+	// end is the first or last value inside a limit, in units of 10^-step.
+	end := func(name string, at any) string {
+		s, isString := at.(string)
+		if !isString {
+			s = strconv.FormatInt(at.(int64), 10)
+		}
+		units := toUnits(s, step)
+		if name == "gt" || name == "lt" {
+			units = nextUnit(units, name == "gt")
+		}
+		// How long it is in units of 10^-scale, as numeric(precision, scale) counts it.
+		digits := 0
+		if units != "0" {
+			digits = len(strings.TrimPrefix(units, "-")) + scale - step
+		}
+		bad := !isMultiple(s, step) || (precision > 0 && int64(digits) > precision)
+		if whole && !bad {
+			value := units
+			if units != "0" {
+				value += strings.Repeat("0", -step)
+			}
+			if isText {
+				bad = !text.IsValid(value)
+			} else {
+				n, err := strconv.ParseInt(value, 10, 64)
+				bad = err != nil || !t.scalar.(*IntScalar).IsValid(n)
+			}
+		}
+		if bad {
+			wrong = append(wrong, []string{name, "scale", "precision"})
+		}
+		return units
+	}
+	first, last := "", ""
+	if hasLow {
+		first = end(low, lo)
+	}
+	if hasHigh {
+		last = end(high, hi)
+	}
+	if len(wrong) == 0 && both && compareNumbers(first, last) > 0 {
+		wrong = append(wrong, pair)
+	}
+	return wrong
+}
+
+// compareFloats compares two values of t: -1, 0 or 1.
+func compareFloats(t *typeInfo, a, b float64) int {
+	if t.meta.Name == singleType {
+		a, b = float64(float32(a)), float64(float32(b))
+	}
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// keeps reports whether the clean value v of the field f keeps its limit l.
+func (f *field) keeps(l limit, v any) bool {
+	n, _ := l.at.(int64)
+	switch l.name {
+	case "min_length":
+		return longerThan(v.(string), int(n)-1)
+	case "max_length":
+		return !longerThan(v.(string), int(n))
+	case "min_items":
+		return len(v.([]any)) >= int(n)
+	case "max_items":
+		return len(v.([]any)) <= int(n)
+	case "min_keys":
+		return len(v.(map[string]any)) >= int(n)
+	case "max_keys":
+		return len(v.(map[string]any)) <= int(n)
+	}
+	c := 0
+	switch at := l.at.(type) {
+	case int64:
+		if i := v.(int64); i < at {
+			c = -1
+		} else if i > at {
+			c = 1
+		}
+	case float64:
+		c = compareFloats(f.typ, v.(float64), at)
+	case string:
+		// With a precision Postgres rounds first, so an open limit is held against the rounded value: 0.001 is more
+		// than 0, but is kept as 0.00. (A value within gte or lte can't be rounded out of it: the limit is a multiple
+		// too.)
+		if f.precision > 0 && (l.name == "gt" || l.name == "lt") {
+			c = compareNumbers(toUnits(v.(string), int(f.scale)), toUnits(at, int(f.scale)))
+		} else {
+			c = compareNumbers(v.(string), at)
+		}
+	}
+	switch l.name {
+	case "gt":
+		return c > 0
+	case "gte":
+		return c >= 0
+	case "lt":
+		return c < 0
+	}
+	return c <= 0
+}
+
 type fieldKind uint8
 
 const (
@@ -303,7 +654,7 @@ type field struct {
 	kind     fieldKind
 	nullable bool
 	typ      *typeInfo
-	settings map[string]any // int64 or []string, as written; nil unless kind is kindType
+	settings map[string]any // as Field.Settings; nil unless kind is kindType or kindArray
 	model    string
 	target   *Model // the loaded Model named model, bound once the file has loaded
 	items    *field
@@ -311,7 +662,7 @@ type field struct {
 	many     bool   // a link: many-to-many, the value a list of ids
 	one      bool   // a link: one-to-one
 	// The settings validate reads, unpacked once here.
-	length    int64 // 0 when absent (the least length is 1)
+	limits    []limit
 	values    []string
 	allowed   map[string]struct{} // the set of values, built once per written list and shared by its copies
 	precision int64               // 0 when absent (the least precision is 1)
@@ -320,16 +671,20 @@ type field struct {
 }
 
 func (f *field) unpack() {
-	f.length, _ = f.settings["length"].(int64)
+	for _, name := range limitNames {
+		if at, ok := f.settings[name]; ok {
+			f.limits = append(f.limits, limit{name, at})
+		}
+	}
 	f.values, _ = f.settings["values"].([]string)
 	f.precision, _ = f.settings["precision"].(int64)
 	f.scale, _ = f.settings["scale"].(int64)
-	f.limited = f.length > 0 || f.values != nil || f.precision > 0
+	f.limited = len(f.limits) > 0 || f.values != nil || f.precision > 0
 }
 
 // Field is one resolved field of a Model, from Fields. TypeName is a type's name, `array`, `link`, or an embedded
-// model's full name. Settings holds those that apply, copied ones included, each an int64 or a []string; it is
-// never nil. Items is an array's entry, nil otherwise. To is a link's target (a full name), "" otherwise.
+// model's full name. Settings holds those that apply, copied ones included, each an int64, a []string or, for a limit, a
+// value of the type (an int64, a float64 or a number's text); it is never nil. Items is an array's entry, nil otherwise. To is a link's target (a full name), "" otherwise.
 type Field struct {
 	TypeName string         `json:"type_name"`
 	Nullable bool           `json:"nullable"`
@@ -707,7 +1062,7 @@ func (l *loader) resolve(v *modelDef) {
 	case v.ref == refModel:
 		base = &field{kind: kindModel, model: v.refModel.name}
 	case v.refType.meta.Name == "array":
-		base = &field{kind: kindArray}
+		base = &field{kind: kindArray, settings: map[string]any{}}
 	default:
 		base = &field{kind: kindType, typ: v.refType, settings: map[string]any{}}
 	}
@@ -717,18 +1072,21 @@ func (l *loader) resolve(v *modelDef) {
 		v.failed = true
 		return
 	}
-	var allowed []string
+	// The settings by the word a file writes for each: `max` is max_length on text and max_items on a list.
+	var named map[string]string
+	var more []string
 	switch base.kind {
 	case kindType:
-		allowed = base.typ.meta.Params
+		named = base.typ.named
 	case kindArray:
-		allowed = []string{"items"}
+		named = catalogue.types["array"].named
+		more = []string{"items"}
 	case kindLink:
-		allowed = linkSettings
+		more = linkSettings
 	}
 	written, _ := v.raw.(map[string]any)
 	var settings map[string]any
-	if base.kind == kindType {
+	if base.settings != nil {
 		settings = make(map[string]any, len(base.settings)+len(written))
 		for k, s := range base.settings {
 			settings[k] = s
@@ -757,10 +1115,10 @@ func (l *loader) resolve(v *modelDef) {
 		switch {
 		case k == "type" || (k == dbKey && v.up == nil):
 		case k == "nullable":
-			if value, ok := l.checkSetting(nil, v, k); ok {
+			if value, ok := l.checkSetting(nil, v, k, k); ok {
 				nullable = value.(bool)
 			}
-		case !slices.Contains(allowed, k):
+		case named[k] == "" && !slices.Contains(more, k):
 			l.report(v.path(key(k)), "unknown_setting", nil)
 		case k == "items":
 			if v.items.failed {
@@ -783,8 +1141,13 @@ func (l *loader) resolve(v *modelDef) {
 				one = flag
 			}
 		default:
-			if value, ok := l.checkSetting(base.typ, v, k); ok {
-				settings[k] = value
+			name := named[k]
+			if value, ok := l.checkSetting(base.typ, v, k, name); ok {
+				settings[name] = value
+				// A copy that writes `gt` leaves out the `gte` it would have copied, and so on.
+				if _, here := written[twinOf(name)]; !here {
+					delete(settings, twinOf(name))
+				}
 				if list, isList := value.([]string); isList && k == "values" {
 					valueSet = make(map[string]struct{}, len(list))
 					for _, s := range list {
@@ -808,7 +1171,7 @@ func (l *loader) resolve(v *modelDef) {
 	if base.kind == kindType && base.typ.meta.Name == "enum" && !has("values") {
 		l.report(v.path(), "missing_setting", map[string]any{"setting": "values"})
 	}
-	if slices.Contains(allowed, "scale") && has("scale") && !has("precision") {
+	if named["scale"] != "" && has("scale") && !has("precision") {
 		l.report(v.path(key("scale")), "missing_setting", map[string]any{"setting": "precision"})
 	}
 	if base.kind == kindLink && to == "" && !has("to") {
@@ -820,6 +1183,31 @@ func (l *loader) resolve(v *modelDef) {
 			l.report(v.path(key("one")), "conflicting_setting", map[string]any{"setting": "many"})
 		} else {
 			l.report(v.path(key("many")), "conflicting_setting", map[string]any{"setting": "one"})
+		}
+	}
+	is := func(k string) bool { _, here := written[k]; return here }
+	for _, side := range [...][2]string{{"gt", "gte"}, {"lt", "lte"}} {
+		if named[side[0]] != "" && is(side[0]) && is(side[1]) {
+			l.report(v.path(key(side[1])), "conflicting_setting", map[string]any{"setting": side[0]})
+		}
+	}
+	// Judged on the result too, and only once each setting is right by itself.
+	if len(settings) > 0 && !failed && len(l.problems) == before {
+		for _, pair := range counts {
+			fewest, some := settings[pair[0]].(int64)
+			if most, limited := settings[pair[1]].(int64); some && limited && fewest > most {
+				at := "min"
+				if is("max") {
+					at = "max"
+				}
+				l.report(v.path(key(at)), "bad_setting", nil)
+			}
+		}
+		if base.kind == kindType {
+			// A limit no value can meet: on whichever setting written here makes it so.
+			for _, names := range badLimits(base.typ, settings) {
+				l.report(v.path(key(names[slices.IndexFunc(names, is)])), "bad_setting", nil)
+			}
 		}
 	}
 	if failed || len(l.problems) > before {
@@ -886,16 +1274,20 @@ func (l *loader) linkTarget(v *modelDef) (string, bool) {
 	return "", false
 }
 
-// checkSetting checks the value v's setting k holds against its paramRules rule: the value to keep (an int64,
-// a bool, or a copied []string), or false after reporting it. A rule's absent limits are its sentinels: the
+// checkSetting checks the value v's key k holds against the paramRules rule of the setting name: the value to keep (as
+// Field.Settings, a list copied, or a bool), or false after reporting it. A rule's absent limits are its sentinels: the
 // widest int64, or 0 items.
-func (l *loader) checkSetting(t *typeInfo, v *modelDef, k string) (any, bool) {
-	rule, known := catalogue.rules[k]
+func (l *loader) checkSetting(t *typeInfo, v *modelDef, k, name string) (any, bool) {
+	rule, known := catalogue.rules[name]
 	if !known {
 		panic(`scalars: setting "` + k + `" has no rule`)
 	}
 	value := v.raw.(map[string]any)[k]
 	switch rule.kind {
+	case "value":
+		if at, ok := limitOf(t, value); ok {
+			return at, true
+		}
 	case "boolean":
 		if b, ok := value.(bool); ok {
 			return b, true
@@ -1220,10 +1612,12 @@ func (w *walker) walk(f *field, v any, at *loc) any {
 			return nil
 		}
 		if f.limited {
-			s, _ := r.(string)
-			if f.length > 0 && longerThan(s, int(f.length)) {
-				w.report(at, string(ReasonTooLong), map[string]any{"type": t.meta.Name, "max": f.length}, "")
+			for _, l := range f.limits {
+				if !f.keeps(l, r) {
+					w.report(at, l.name, map[string]any{"type": t.meta.Name, "limit": l.at}, "")
+				}
 			}
+			s, _ := r.(string)
 			if _, in := f.allowed[s]; f.values != nil && !in {
 				w.report(at, "not_allowed", map[string]any{"type": t.meta.Name, "values": slices.Clone(f.values)}, "")
 			}
@@ -1243,6 +1637,14 @@ func (w *walker) walk(f *field, v any, at *loc) any {
 	list, ok := v.([]any)
 	if !ok {
 		w.report(at, "not_list", map[string]any{}, "")
+		return nil
+	}
+	for _, l := range f.limits {
+		if !f.keeps(l, v) {
+			w.report(at, l.name, map[string]any{"type": "array", "limit": l.at}, "")
+		}
+	}
+	if w.stopped() {
 		return nil
 	}
 	out := make([]any, len(list))

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DB_KEY, ID_FIELD, KINDS, KIND_KEY, LINK_KEYWORD, fieldsOf, loadModels, patchModel, validateModel } from "../lib/models.mjs";
+import { DB_KEY, ID_FIELD, KINDS, KIND_KEY, LINK_KEYWORD, compareNumbers, fieldsOf, loadModels, patchModel, validateModel } from "../lib/models.mjs";
 import { CASES, DIST, runAll } from "./runners.mjs";
 
 const seed = Number(process.argv[2] ?? Date.now() % 2 ** 32) >>> 0;
@@ -41,13 +41,60 @@ function settings(t) {
     const out = {};
     for (const p of t.params ?? []) {
         if (!chance(p === "values" ? 0.95 : 0.6)) continue;
-        if (p === "length") out.length = int(1, 30);
         if (p === "values") out.values = [...new Set(Array.from({ length: int(1, 4) }, () => pick(ENUM_POOL)))];
         if (p === "fractional_seconds") out.fractional_seconds = int(0, 6);
         if (p === "precision") out.precision = int(1, 20);
         if (p === "scale" && out.precision !== undefined) out.scale = int(-2, out.precision);
     }
+    return { ...out, ...limits(t, out) };
+}
+
+const isNumber = (t) => (t.params ?? []).includes("gt");
+const isTextNumber = (t) => isNumber(t) && t.schema.type === "string";
+
+/** A number of type `t` for a limit, often small, sometimes at an end of the type; on the scale's steps, mostly. */
+function number(t, { scale = 0, precision } = {}) {
+    if (isFloat(t) || t.schema.type === "number") return pick([0.1, -0.1, 0.30000000000000004, 1.5, -2.5, 3, 1e21, 1e-7, 123456.789, 16777217, 0]);
+    const least = t.schema.minimum ?? (t.name === "uint64" ? 0 : -Infinity);
+    const small = Math.max(int(-12, 12), least);
+    if (!isTextNumber(t)) return chance(0.1) ? pick([t.schema.minimum, t.schema.maximum]) : small;
+    if (t.schema.pattern.includes("\\.")) {
+        if (precision !== undefined && chance(0.9)) return scale > 0 ? (small / 10 ** Math.min(scale, 6)).toFixed(scale) : small === 0 ? "0" : small + "0".repeat(-scale);
+        return pick([String(small), `${small}.${int(0, 99)}`, `0.${int(0, 999)}0`, "-0.5", "0.000", small]);
+    }
+    if (precision !== undefined && scale < 0) return small === 0 ? "0" : small + "0".repeat(-scale);
+    return chance(0.2) ? pick(["9007199254740993", "9223372036854775807", "18446744073709551615", "007"]) : pick([small, String(small)]);
+}
+
+/** Limits as a file writes them, mostly ones that load: the lower one below the upper one. */
+function limits(t, settings) {
+    const params = t.params ?? [];
+    const out = {};
+    if (params.some((p) => p.startsWith("max_"))) {
+        if (chance(0.4)) out.max = int(1, 8);
+        if (chance(0.4)) out.min = chance(0.9) ? int(1, out.max ?? 3) : int(1, 9);
+    }
+    if (!isNumber(t)) return out;
+    let [low, high] = [number(t, settings), number(t, settings)];
+    const above = isTextNumber(t) ? compareNumbers(String(low), String(high)) > 0 : low > high;
+    if (above && chance(0.95)) [low, high] = [high, low];
+    if (chance(0.35)) out[pick(["gt", "gte"])] = low;
+    if (chance(0.35)) out[pick(["lt", "lte"])] = high;
     return out;
+}
+
+/** A value at a limit of `written`, or just beside it. */
+function nearLimit(t, written) {
+    const limit = pick(["gt", "gte", "lt", "lte"].filter((k) => k in written).map((k) => written[k]));
+    if (t.schema.type === "integer") return limit + int(-1, 1);
+    if (t.schema.type === "number") {
+        const v = pick([limit, limit * (1 + 2 ** -30), limit * (1 - 2 ** -30), limit + 0.5, -limit]);
+        return Number.isInteger(v) ? v + 0.25 : v;
+    }
+    const text = String(limit);
+    if (!t.schema.pattern.includes("\\.")) return pick([text, "0" + text, String(BigInt(text) + BigInt(int(-1, 1)))].filter((v) => new RegExp(t.schema.pattern).test(v)).concat(text));
+    const pointed = text.includes(".") ? text : text + ".0";
+    return pick([text, pointed + "0", pointed + "1", pointed + "4", pointed + "5", pointed.slice(0, -1) + int(0, 9), text.startsWith("-") ? text.slice(1) : "-" + text]);
 }
 
 /** A model reference written in `domain`: the bare name when it's at home, sometimes. */
@@ -83,7 +130,12 @@ function field(done, domain, self, depth = 0) {
     if (r < 0.42 && inner.length) return refTo(domain, pick(inner));
     if (r < 0.5 && usable.length) {
         const [d, m, fields] = pick(usable);
-        return `${d}:${m}.${pick(Object.keys(fields))}`;
+        const name = pick(Object.keys(fields));
+        const source = fields[name];
+        const t = types[typeof source === "string" ? source : source.type];
+        // Sometimes with limits of its own, which replace some of those it copies.
+        if (t && chance(0.5)) return { type: `${d}:${m}.${name}`, ...limits(t, typeof source === "string" ? {} : source) };
+        return `${d}:${m}.${name}`;
     }
     const type = chance(0.15) && depth < 2 ? "array" : pick(typeNames);
     const f = { type, ...settings(types[type]) };
@@ -99,7 +151,7 @@ function mistake(data, file) {
     const fields = data[d][m];
     const key = pick(ownKeys(fields));
     const kinds = (...wanted) => file.names.filter(([d2, m2]) => wanted.includes(kindOf(data[d2][m2])));
-    switch (int(0, 20)) {
+    switch (int(0, 22)) {
         case 12: { const t = kinds("table"); fields[key] = t.length ? refTo(d, pick(t)) : "no_such_model"; break; } // embeds a table
         case 13: { const v = kinds("embedded", "virtual"); fields[key] = { type: LINK_KEYWORD, to: v.length ? refTo(d, pick(v)) : "email" }; break; } // links to no table
         case 16: fields[KIND_KEY] = pick(["view", "Table", "", true, null, []]); break;
@@ -121,11 +173,17 @@ function mistake(data, file) {
         case 1: data[d]["9model"] = { a: "text" }; break;
         case 2: fields[key] = "no_such_type"; break;
         case 3: fields[key] = m; fields.zz_self = `${d}:${m}`; break; // a model that holds itself
-        case 4: fields[key] = { type: "string", length: pick([0, -1, 10485761, 1.5]) }; break;
-        case 5: fields[key] = { type: "string", length: pick(["5", true, null, [], {}]) }; break;
+        case 4: fields[key] = { type: "string", max: pick([0, -1, 10485761, 1.5]) }; break;
+        case 5: fields[key] = { type: pick(["string", "array"]), items: "string", min: pick(["5", true, null, [], {}]) }; break;
         case 6: fields[key] = { type: "enum", values: ["ok", "x".repeat(64)] }; break;
         case 7: fields[key] = { type: "decimal", scale: 2 }; break;
-        case 8: fields[key] = { type: "int32", length: 3 }; break;
+        case 8: fields[key] = pick([{ type: "int32", max: 3 }, { type: "text", gt: 3 }, { type: "string", length: 3 }, { type: "email", max: 3 }]); break;
+        case 21: fields[key] = { type: "int32", gt: 1, gte: 1 }; break;
+        case 22: { // a limit that isn't a value of its type
+            const t = pick(typeNames.filter((n) => isNumber(types[n])));
+            fields[key] = { type: t, [pick(["gt", "gte", "lt", "lte"])]: pick([true, null, [], "x", " 1", "1.", 1.5, -1, 1e300, 2 ** 53, "1e5", ""]) };
+            break;
+        }
         default: fields[key] = { type: "enum", values: pick([[], "draft", [1], ["a", "a"]]) };
     }
 }
@@ -167,9 +225,14 @@ function value(data, domain, written, depth = 0) {
     if (written && typeof written === "object" && typeof written.type === "string") {
         if (written.nullable && chance(0.15)) return null;
         if (written.type === LINK_KEYWORD) return written.many ? ids() : id();
-        if (written.type === "array") return Array.from({ length: int(0, 3) }, () => value(data, domain, written.items, depth + 1));
+        if (written.type === "array") return Array.from({ length: Math.max(0, chance(0.5) ? (written.max ?? written.min ?? 1) + int(-1, 1) : int(0, 3)) }, () => value(data, domain, written.items, depth + 1));
         const t = typeOf(written.type);
         if (t) return valueOf(t, written);
+        // A copy: its own limits, now and then, else a value for what it copies.
+        const source = /^(\w+):(\w+)\.(\w+)$/.exec(written.type);
+        const from = source && data[source[1]]?.[source[2]]?.[source[3]];
+        const copied = from && types[typeof from === "string" ? from : from?.type];
+        if (copied && copied.name !== "array" && chance(0.6)) return valueOf(copied, { ...(typeof from === "string" ? {} : from), ...written });
         return value(data, domain, written.type, depth + 1);
     }
     return null;
@@ -184,9 +247,13 @@ function digits(n, frac) {
 
 function valueOf(t, written) {
     if (Array.isArray(written.values) && written.values.length) return pick(written.values);
-    // Boundaries: a string at or just over its length (counted in code points), digits at or just over precision.
-    if (Number.isInteger(written.length) && chance(0.5)) {
-        return Array.from({ length: written.length + int(-1, 1) }, () => pick(["a", "é", "🙂", " "])).join("");
+    // Boundaries: a string at or just past its length (counted in code points), an object its keys, a number its limits,
+    // digits at or just over precision.
+    const count = pick([written.min, written.max]) ?? written.max ?? written.min;
+    if (Number.isInteger(count) && t.name === "object") return Object.fromEntries(Array.from({ length: Math.max(0, count + int(-1, 1)) }, (_, i) => [`k${i}`, i]));
+    if (["gt", "gte", "lt", "lte"].some((k) => k in written) && isNumber(t) && chance(0.7)) return nearLimit(t, written);
+    if (Number.isInteger(count) && chance(0.7)) {
+        return Array.from({ length: Math.max(0, count + int(-1, 1)) }, () => pick(["a", "é", "🙂", " "])).join("");
     }
     if (Number.isInteger(written.precision) && chance(0.6)) {
         const scale = Number.isInteger(written.scale) ? written.scale : 0;

@@ -300,6 +300,11 @@ export class Scalar<T> {
         return isWellFormed(s) ? undefined : FAIL.Malformed;
     }
 
+    /** Whether a number type has whole values only; one that travels as text has a point in its pattern if not. */
+    private get whole(): boolean {
+        return this.kind === "text" ? !(this.pattern ?? "").includes("\\.") : this.kind === "integer";
+    }
+
     private run(v: unknown): unknown {
         switch (this.kind) {
             case "text": {

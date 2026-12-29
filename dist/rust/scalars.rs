@@ -30,11 +30,12 @@ pub struct Meta {
     pub check: Option<&'static str>,
 }
 
-/// The limits of one setting in $meta.params. A limit it does not have is None.
+/// The rule of one setting in $meta.params, and the word a models file writes for it. A limit it does not have is None.
 #[derive(Debug)]
 struct ParamRule {
     name: &'static str,
-    kind: &'static str,
+    kind: &'static str, // "value": one of the field's own type
+    written: &'static str,
     minimum: Option<i64>,
     maximum: Option<i64>,
     min_items: Option<usize>,
@@ -630,7 +631,7 @@ fn params<const N: usize>(pairs: [(&str, Value); N]) -> Map<String, Value> {
     pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
-/// The code's template with each "{name}" replaced: a list joined with ", ", a number in plain decimal.
+/// The code's template with each "{name}" replaced: a list joined with ", ", a number as number_text writes it.
 fn fill(text: &str, code: &str, params: &Map<String, Value>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -642,7 +643,7 @@ fn fill(text: &str, code: &str, params: &Map<String, Value>) -> String {
         let name = &rest[open + 1..open + 1 + len];
         match params.get(name) {
             Some(Value::String(s)) => out.push_str(s),
-            Some(Value::Number(n)) => out.push_str(&n.to_string()),
+            Some(Value::Number(n)) => out.push_str(&number_text(n)),
             Some(Value::Array(list)) => {
                 for (i, v) in list.iter().enumerate() {
                     if i > 0 {
@@ -815,12 +816,285 @@ fn rule(name: &str) -> &'static ParamRule {
         .unwrap_or_else(|| panic!("scalars: setting {name:?} has no rule"))
 }
 
+/// The pairs of limits on one side of a value: a field can't have both.
+const SIDES: [(&str, &str); 2] = [("gt", "gte"), ("lt", "lte")];
+/// The pairs of settings that count something: the fewest, the most.
+const COUNTS: [(&str, &str); 3] = [
+    ("min_length", "max_length"),
+    ("min_items", "max_items"),
+    ("min_keys", "max_keys"),
+];
+/// A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one.
+const SINGLE: &str = "float32";
+/// The largest whole number every JSON parser reads alike.
+const MAX_SAFE: i64 = (1 << 53) - 1;
+
+/// The other limit on the same side.
+fn twin(name: &str) -> Option<&'static str> {
+    SIDES.iter().find_map(|&(open, closed)| match name {
+        n if n == open => Some(closed),
+        n if n == closed => Some(open),
+        _ => None,
+    })
+}
+
+/// A `gt`, `gte`, `lt` or `lte` as kept: a clean value of the type, or None when it isn't one.
+fn limit_of(kind: Kind, value: &Value) -> Option<Value> {
+    let is_single = matches!(kind, Kind::Number(t) if t.meta.name == SINGLE);
+    let written = match (kind, value) {
+        // A type that travels as text also takes a whole number, as long as every JSON parser reads it alike.
+        (Kind::Text(_), Value::Number(_)) => model_int(value)
+            .filter(|n| (-MAX_SAFE..=MAX_SAFE).contains(n))
+            .map(|n| Value::String(n.to_string()))?,
+        _ => value.clone(),
+    };
+    let clean = check(kind, &written).ok()?;
+    match kind {
+        Kind::Text(_) => (clean == written).then_some(clean),
+        Kind::Number(_) => {
+            let f = clean.as_f64()?;
+            let single = f as f32;
+            if is_single && (single.is_infinite() || (single == 0.0) != (f == 0.0)) {
+                return None;
+            }
+            // A whole number is kept as one (3.0 is 3), and never as -0.
+            let whole = model_int(&clean).filter(|n| (-MAX_SAFE..=MAX_SAFE).contains(n));
+            Some(whole.map_or(clean, Value::from))
+        }
+        _ => Some(clean),
+    }
+}
+
+/// A number as JavaScript writes it, so a message reads the same in every language: 0.1, 1e+21, 1.5e-7.
+fn number_text(n: &serde_json::Number) -> String {
+    let Some(f) = n.as_f64().filter(|_| n.is_f64()) else {
+        return n.to_string();
+    };
+    if f == 0.0 {
+        "0".to_owned()
+    } else if (1e-6..1e21).contains(&f.abs()) {
+        format!("{f}")
+    } else {
+        let text = format!("{f:e}"); // 1e21, 1.5e-7
+        if text.contains("e-") {
+            text
+        } else {
+            text.replace('e', "e+")
+        }
+    }
+}
+
+/// A number's sign, and its digits before and after its point.
+fn split_number(t: &str) -> (bool, &str, &str) {
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    (digits.len() < t.len(), whole, fraction)
+}
+
+/// Compares two numbers written as `-?[0-9]+(\.[0-9]+)?` digit by digit. O(n), and never through a float.
+fn compare_numbers(a: &str, b: &str) -> Ordering {
+    // Without the zeros that say nothing; a zero is never negative.
+    let parts = |t| {
+        let (negative, whole, fraction) = split_number(t);
+        let (whole, fraction) = (
+            whole.trim_start_matches('0'),
+            fraction.trim_end_matches('0'),
+        );
+        let negative = negative && !(whole.is_empty() && fraction.is_empty());
+        (negative, (whole.len(), whole, fraction))
+    };
+    let ((neg_a, x), (neg_b, y)) = (parts(a), parts(b));
+    match (neg_a, neg_b) {
+        (false, false) => x.cmp(&y),
+        (true, true) => y.cmp(&x),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+    }
+}
+
+/// Whole-number text without leading zeros; a zero has no sign.
+fn signed(negative: bool, digits: &str) -> String {
+    match digits.trim_start_matches('0') {
+        "" => "0".to_owned(),
+        digits if negative => format!("-{digits}"),
+        digits => digits.to_owned(),
+    }
+}
+
+/// `digits` with its last character replaced by the digit `last`, then `count` times `fill`.
+fn with_tail(digits: &str, last: u8, fill: &str, count: usize) -> String {
+    let head = &digits[..digits.len() - 1];
+    format!("{head}{}{}", char::from(last), fill.repeat(count))
+}
+
+/// `digits` plus one.
+fn increment(digits: &str) -> String {
+    let head = digits.trim_end_matches('9');
+    let nines = digits.len() - head.len();
+    match head.as_bytes().last() {
+        None => format!("1{}", "0".repeat(nines)),
+        Some(&last) => with_tail(head, last + 1, "0", nines),
+    }
+}
+
+/// How many of the digits of a number with `whole` digits before its point a scale keeps; negative when it rounds to
+/// 0 (load bounds the scale to +-1000, so this can't overflow).
+fn kept_digits(whole: &str, scale: i64) -> i64 {
+    whole.len() as i64 + scale
+}
+
+/// R = round(t * 10^s), half away from zero, as whole-number text: what Postgres numeric(p, s) keeps, in units of
+/// 10^-s.
+fn to_units(t: &str, s: i64) -> String {
+    let (negative, whole, fraction) = split_number(t);
+    let Ok(k) = usize::try_from(kept_digits(whole, s)) else {
+        return "0".to_owned();
+    };
+    let all = format!("{whole}{fraction}");
+    let mut kept = all[..k.min(all.len())].to_owned();
+    kept.push_str(&"0".repeat(k.saturating_sub(all.len())));
+    if all.as_bytes().get(k).is_some_and(|&d| d >= b'5') {
+        kept = increment(&kept);
+    }
+    signed(negative, &kept)
+}
+
+/// Whether t is a multiple of 10^-s: only zeros past the digits to_units keeps.
+fn is_multiple(t: &str, s: i64) -> bool {
+    let (_, whole, fraction) = split_number(t);
+    let k = usize::try_from(kept_digits(whole, s)).unwrap_or(0);
+    let mut digits = whole.bytes().chain(fraction.bytes()).skip(k);
+    digits.all(|d| d == b'0')
+}
+
+/// The whole number next to `t` (from to_units), up or down.
+fn next_unit(t: &str, up: bool) -> String {
+    if t == "0" {
+        return if up { "1" } else { "-1" }.to_owned();
+    }
+    let (negative, digits, _) = split_number(t);
+    if negative != up {
+        return signed(negative, &increment(digits));
+    }
+    let head = digits.trim_end_matches('0');
+    let last = head.as_bytes()[head.len() - 1];
+    signed(
+        negative,
+        &with_tail(head, last - 1, "9", digits.len() - head.len()),
+    )
+}
+
+/// Compares two values of a float type.
+fn compare_floats(t: &Number, a: &Value, b: &Value) -> Ordering {
+    let float = |v: &Value| v.as_f64().expect("a clean number");
+    let (a, b) = (float(a), float(b));
+    let order = if t.meta.name == SINGLE {
+        (a as f32).partial_cmp(&(b as f32))
+    } else {
+        a.partial_cmp(&b)
+    };
+    order.expect("a clean number is never NaN")
+}
+
+/// The value of the setting `name`, if the field has it.
+fn setting<'a>(settings: &'a [(&'static str, Setting)], name: &str) -> Option<&'a Setting> {
+    settings.iter().find(|(n, _)| *n == name).map(|(_, s)| s)
+}
+
+/// The limits of a number field that no value can meet, each as the settings that may be to blame, most likely first.
+/// A type with steps (whole numbers, or decimals with a precision) has a first and a last value inside its limits, so
+/// those two are what must fit the type, and each other.
+fn bad_limits(kind: Kind, settings: &[(&'static str, Setting)]) -> Vec<[&'static str; 4]> {
+    let limit = |(open, closed): (&'static str, &'static str)| {
+        [open, closed]
+            .into_iter()
+            .find_map(|name| match setting(settings, name) {
+                Some(Setting::Limit(at)) => Some((name, at)),
+                _ => None,
+            })
+    };
+    let int = |name: &str| match setting(settings, name) {
+        Some(&Setting::Int(n)) => Some(n),
+        _ => None,
+    };
+    let (low, high) = (limit(SIDES[0]), limit(SIDES[1]));
+    // The pair is wrong when its limits cross, or meet while one of them is open.
+    let crossed = |compare: &dyn Fn(&Value, &Value) -> Ordering| match (low, high) {
+        (Some((l, a)), Some((h, b)))
+            if compare(a, b)
+                .then(if l == "gt" || h == "lt" {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                })
+                .is_gt() =>
+        {
+            vec![[h, l, "scale", "precision"]]
+        }
+        _ => Vec::new(),
+    };
+    let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+    let precision = int("precision");
+    let scale = int("scale").unwrap_or(0);
+    // Whole values only; a type that travels as text has a point in its pattern if not.
+    let whole = match kind {
+        Kind::Number(t) => return crossed(&|a, b| compare_floats(t, a, b)),
+        Kind::Int(_) => true,
+        Kind::Text(t) => !t.pattern.is_some_and(|p| p.contains("\\.")),
+        _ => return Vec::new(),
+    };
+    if !whole && precision.is_none() {
+        return crossed(&|a, b| compare_numbers(&text(a), &text(b)));
+    }
+    let step = if whole { scale.min(0) } else { scale }; // values are multiples of 10^-step
+    let mut wrong = Vec::new();
+    // The first or last value inside a limit, in units of 10^-step.
+    let mut end = |(name, at): (&'static str, &Value)| {
+        let t = text(at);
+        let mut units = to_units(&t, step);
+        if name == "gt" || name == "lt" {
+            units = next_unit(&units, name == "gt");
+        }
+        // How long it is in units of 10^-scale, as numeric(precision, scale) counts it.
+        let digits = match units.trim_start_matches('-') {
+            "0" => 0,
+            digits => digits.len() as i64 + scale - step,
+        };
+        let mut bad = !is_multiple(&t, step) || precision.is_some_and(|p| digits > p);
+        if whole && !bad {
+            let mut value = units.clone();
+            if units != "0" {
+                value.push_str(&"0".repeat(usize::try_from(-step).unwrap_or(0)));
+            }
+            bad = match kind {
+                Kind::Int(t) => !value.parse().is_ok_and(|n| t.is_valid(n)),
+                Kind::Text(t) => !t.is_valid(&value),
+                _ => false,
+            };
+        }
+        if bad {
+            wrong.push([name, "scale", "precision", ""]);
+        }
+        units
+    };
+    let (first, last) = (low.map(&mut end), high.map(&mut end));
+    if let (true, Some(first), Some(last)) = (wrong.is_empty(), first, last) {
+        if compare_numbers(&first, &last).is_gt() {
+            let names = (low.map_or("", |l| l.0), high.map_or("", |h| h.0));
+            wrong.push([names.1, names.0, "scale", "precision"]);
+        }
+    }
+    wrong
+}
+
 /// A setting's value as load accepted it.
 #[derive(Debug, Clone)]
 enum Setting {
     Bool(bool),
     Int(i64),
     List(Arc<Values>),
+    /// A `gt`, `gte`, `lt` or `lte`: a clean value of the field's type.
+    Limit(Value),
 }
 
 /// A `values` list, copied from the file, and its set: built once per written list and shared by its copies.
@@ -840,11 +1114,83 @@ enum FieldKind {
     },
     /// A model, by its index in the Arena.
     Model(usize),
-    /// An array of the field with this index in the Arena.
-    Array(usize),
+    /// An array of the field with this index in the Arena, with the settings written for it.
+    Array {
+        items: usize,
+        settings: Vec<(&'static str, Setting)>,
+    },
     /// A link to the table with this full name: its value is an id (a list of ids when `many`), checked as the
     /// Arena's `id_type`.
     Link { to: String, many: bool, one: bool },
+}
+
+/// One limit of a field, by the name of its setting.
+#[derive(Debug)]
+struct Limit {
+    name: &'static str,
+    /// The most or fewest there may be, for a setting that counts.
+    count: usize,
+    at: Value,
+}
+
+impl Limit {
+    fn new(name: &'static str, value: &Setting) -> Option<Limit> {
+        let counts = name.starts_with("min_") || name.starts_with("max_");
+        let (count, at) = match value {
+            &Setting::Int(n) if counts => (usize::try_from(n).ok()?, Value::from(n)),
+            Setting::Limit(at) => (0, at.clone()),
+            _ => return None,
+        };
+        Some(Limit { name, count, at })
+    }
+
+    /// Whether the clean value `v` of the field `f` keeps this limit.
+    fn holds(&self, f: &Resolved, v: &Value) -> bool {
+        let count = self.count;
+        let order = match (self.name, v) {
+            ("min_length", Value::String(s)) => return longer_than(s, count - 1),
+            ("max_length", Value::String(s)) => return !longer_than(s, count),
+            ("min_items", Value::Array(a)) => return a.len() >= count,
+            ("max_items", Value::Array(a)) => return a.len() <= count,
+            ("min_keys", Value::Object(o)) => return o.len() >= count,
+            ("max_keys", Value::Object(o)) => return o.len() <= count,
+            (_, Value::String(s)) => {
+                let at = self.at.as_str().expect("a limit of the type's own kind");
+                // With a precision Postgres rounds first, so an open limit is held against the rounded value: 0.001 is
+                // more than 0, but is kept as 0.00. (A value within `gte` or `lte` can't be rounded out of it: the
+                // limit is a multiple too.)
+                if f.precision.is_some() && (self.name == "gt" || self.name == "lt") {
+                    compare_numbers(&to_units(s, f.scale), &to_units(at, f.scale))
+                } else {
+                    compare_numbers(s, at)
+                }
+            }
+            _ => match &f.kind {
+                FieldKind::Type {
+                    kind: Kind::Number(t),
+                    ..
+                } => compare_floats(t, v, &self.at),
+                _ => v.as_i64().cmp(&self.at.as_i64()),
+            },
+        };
+        match self.name {
+            "gt" => order.is_gt(),
+            "gte" => order.is_ge(),
+            "lt" => order.is_lt(),
+            _ => order.is_le(),
+        }
+    }
+}
+
+/// `settings` as `Model::fields` shows them.
+fn public_settings(settings: &[(&'static str, Setting)]) -> BTreeMap<&'static str, Value> {
+    let value = |s: &Setting| match s {
+        &Setting::Bool(b) => Value::from(b),
+        &Setting::Int(n) => Value::from(n),
+        Setting::List(v) => Value::from(v.list.clone()),
+        Setting::Limit(at) => at.clone(),
+    };
+    settings.iter().map(|(n, s)| (*n, value(s))).collect()
 }
 
 /// A resolved field.
@@ -853,7 +1199,7 @@ struct Resolved {
     kind: FieldKind,
     nullable: bool,
     // The settings validate reads, unpacked once here.
-    length: Option<usize>,
+    limits: Vec<Limit>,
     values: Option<Arc<Values>>,
     precision: Option<i64>,
     scale: i64,
@@ -864,15 +1210,18 @@ impl Resolved {
         let mut f = Resolved {
             kind,
             nullable,
-            length: None,
+            limits: Vec::new(),
             values: None,
             precision: None,
             scale: 0,
         };
-        if let FieldKind::Type { settings, .. } = &f.kind {
+        if let FieldKind::Type { settings, .. } | FieldKind::Array { settings, .. } = &f.kind {
             for (name, value) in settings {
+                if let Some(limit) = Limit::new(name, value) {
+                    f.limits.push(limit);
+                    continue;
+                }
                 match (*name, value) {
-                    ("length", &Setting::Int(n)) => f.length = usize::try_from(n).ok(),
                     ("values", Setting::List(v)) => f.values = Some(Arc::clone(v)),
                     ("precision", &Setting::Int(n)) => f.precision = Some(n),
                     ("scale", &Setting::Int(n)) => f.scale = n,
@@ -918,19 +1267,13 @@ impl Arena {
         match &f.kind {
             FieldKind::Type { meta, settings, .. } => {
                 out.type_name = meta.name.to_owned();
-                for (name, value) in settings {
-                    let value = match value {
-                        &Setting::Bool(b) => Value::from(b),
-                        &Setting::Int(n) => Value::from(n),
-                        Setting::List(v) => Value::from(v.list.clone()),
-                    };
-                    out.settings.insert(name, value);
-                }
+                out.settings = public_settings(settings);
             }
             &FieldKind::Model(m) => out.type_name = self.models[m].name.clone(),
-            &FieldKind::Array(items) => {
+            FieldKind::Array { items, settings } => {
                 out.type_name = "array".to_owned();
-                out.items = Some(Box::new(self.public(items)));
+                out.settings = public_settings(settings);
+                out.items = Some(Box::new(self.public(*items)));
             }
             FieldKind::Link { to, many, one } => {
                 out.type_name = LINK_KEYWORD.to_owned();
@@ -1152,12 +1495,27 @@ enum BaseKind {
     Link,
 }
 
+/// The rule of the setting a file writes as `key` on this type or list: `max` is max_length on text, max_items on a list.
+fn named(kind: BaseKind, key: &str) -> Option<&'static ParamRule> {
+    let taken = match kind {
+        BaseKind::Type(_, meta) => meta.params,
+        BaseKind::Array => match lookup("array") {
+            Some(Kind::Shape(meta)) => meta.params,
+            _ => &[],
+        },
+        _ => &[],
+    };
+    PARAM_RULES
+        .iter()
+        .find(|r| r.written == key && taken.contains(&r.name))
+}
+
 /// Whether a field of this kind takes the setting `key`, besides `nullable`. A link's settings are models-only,
 /// like `items`.
 fn allowed(kind: BaseKind, key: &str) -> bool {
     match kind {
-        BaseKind::Type(_, meta) => meta.params.contains(&key),
-        BaseKind::Array => key == "items",
+        BaseKind::Type(..) => named(kind, key).is_some(),
+        BaseKind::Array => key == "items" || named(kind, key).is_some(),
         BaseKind::Link => matches!(key, "to" | "many" | "one"),
         BaseKind::Model(_) => false,
     }
@@ -1324,7 +1682,7 @@ impl<'a> Loader<'a> {
             Ref::Type(_, meta) => meta.name == "array",
             Ref::Field(t) => {
                 let t = &self.defs[t];
-                let array = |f: usize| matches!(self.fields[f].kind, FieldKind::Array(_));
+                let array = |f: usize| matches!(self.fields[f].kind, FieldKind::Array { .. });
                 t.marks.done && !t.failed && t.field.is_some_and(array)
             }
             _ => false,
@@ -1472,9 +1830,13 @@ impl<'a> Loader<'a> {
                         &FieldKind::Model(n) => {
                             (BaseKind::Model(n), None, f.nullable, None, no_link)
                         }
-                        &FieldKind::Array(items) => {
-                            (BaseKind::Array, None, f.nullable, Some(items), no_link)
-                        }
+                        FieldKind::Array { items, settings } => (
+                            BaseKind::Array,
+                            Some(settings.clone()),
+                            f.nullable,
+                            Some(*items),
+                            no_link,
+                        ),
                         FieldKind::Link { to, many, one } => (
                             BaseKind::Link,
                             None,
@@ -1492,7 +1854,7 @@ impl<'a> Loader<'a> {
             Ref::Link => (BaseKind::Link, None, false, None, no_link),
             Ref::Model(n) => (BaseKind::Model(n), None, false, None, no_link),
             Ref::Type(_, meta) if meta.name == "array" => {
-                (BaseKind::Array, None, false, None, no_link)
+                (BaseKind::Array, Some(Vec::new()), false, None, no_link)
             }
             Ref::Type(kind, meta) => (
                 BaseKind::Type(kind, meta),
@@ -1542,7 +1904,7 @@ impl<'a> Loader<'a> {
                 continue;
             }
             if k == "nullable" {
-                if let Some(Setting::Bool(b)) = self.check_setting(None, v, k) {
+                if let Some(Setting::Bool(b)) = self.check_setting(None, v, k, rule(k)) {
                     nullable = b;
                 }
             } else if !allowed(kind, k) {
@@ -1566,9 +1928,19 @@ impl<'a> Loader<'a> {
                     Some(flag) if k == "many" => many = flag,
                     Some(flag) => one = flag,
                 }
-            } else if let Some(value) = self.check_setting(type_kind, v, k) {
-                let list = settings.as_mut().expect("only a type takes these settings");
-                let name = rule(k).name;
+            } else {
+                let rule = named(kind, k).expect("an allowed setting");
+                let name = rule.name;
+                let Some(value) = self.check_setting(type_kind, v, k, rule) else {
+                    continue;
+                };
+                let list = settings
+                    .as_mut()
+                    .expect("only a type or a list takes these");
+                // A copy that writes `gt` leaves out the `gte` it would have copied, and so on.
+                if let Some(twin) = twin(name).filter(|t| !written.contains_key(*t)) {
+                    list.retain(|(n, _)| *n != twin);
+                }
                 match list.iter_mut().find(|(n, _)| *n == name) {
                     Some(slot) => slot.1 = value,
                     None => list.push((name, value)),
@@ -1608,6 +1980,37 @@ impl<'a> Loader<'a> {
             let setting = params([("setting", other.into())]);
             self.report(self.path(v, &[key(at)]), "conflicting_setting", setting);
         }
+        for (open, closed) in SIDES {
+            let both = written.contains_key(open) && written.contains_key(closed);
+            if both && allowed(kind, open) {
+                let setting = params([("setting", open.into())]);
+                self.report(self.path(v, &[key(closed)]), "conflicting_setting", setting);
+            }
+        }
+        // Judged on the result too, and only once each setting is right by itself.
+        if !failed && self.problems.len() == before {
+            let settings = settings.as_deref().unwrap_or_default();
+            for (fewest, most) in COUNTS {
+                if let (Some(Setting::Int(a)), Some(Setting::Int(b))) =
+                    (setting(settings, fewest), setting(settings, most))
+                {
+                    if a > b {
+                        let at = ["max", "min"]
+                            .into_iter()
+                            .find(|k| written.contains_key(*k));
+                        let at = at.expect("one of the two is written here");
+                        self.report(self.path(v, &[key(at)]), "bad_setting", Map::new());
+                    }
+                }
+            }
+            // A limit no value can meet: on whichever setting written here makes it so.
+            let wrong = type_kind.map_or_else(Vec::new, |kind| bad_limits(kind, settings));
+            for names in wrong {
+                let at = names.into_iter().find(|k| written.contains_key(*k));
+                let at = at.expect("a setting written here makes the limit wrong");
+                self.report(self.path(v, &[key(at)]), "bad_setting", Map::new());
+            }
+        }
         if failed || self.problems.len() > before {
             self.defs[v].failed = true;
             return;
@@ -1619,7 +2022,10 @@ impl<'a> Loader<'a> {
                 settings: settings.expect("a type has settings"),
             },
             BaseKind::Model(n) => FieldKind::Model(n),
-            BaseKind::Array => FieldKind::Array(items.expect("an array has items")),
+            BaseKind::Array => FieldKind::Array {
+                items: items.expect("an array has items"),
+                settings: settings.expect("an array has settings"),
+            },
             BaseKind::Link => FieldKind::Link {
                 to: to.expect("a link has a target"),
                 many,
@@ -1676,13 +2082,19 @@ impl<'a> Loader<'a> {
         None
     }
 
-    /// Checks the value the def's setting `k` holds against its PARAM_RULES rule: the value to keep (a list is
-    /// copied, so the loaded models never alias the caller's data), or None after reporting it.
-    fn check_setting(&mut self, kind: Option<Kind>, v: usize, k: &str) -> Option<Setting> {
-        let rule = rule(k);
+    /// Checks the value the def's key `k` holds against the setting's rule: the value to keep (a list is copied, so
+    /// the loaded models never alias the caller's data), or None after reporting it.
+    fn check_setting(
+        &mut self,
+        kind: Option<Kind>,
+        v: usize,
+        k: &str,
+        rule: &ParamRule,
+    ) -> Option<Setting> {
         let raw = self.defs[v].raw;
         let value = &raw[k];
         let accepted = match rule.kind {
+            "value" => kind.and_then(|kind| limit_of(kind, value).map(Setting::Limit)),
             "boolean" => value.as_bool().map(Setting::Bool),
             "integer" => model_int(value)
                 .filter(|&n| {
@@ -1985,8 +2397,9 @@ impl<'m> Walker<'m> {
                 let Some(out) = self.scalar(kind, meta, v, at, false) else {
                     return Value::Null;
                 };
+                self.limits(field, meta.name, &out, at);
                 if let Some(s) = out.as_str() {
-                    self.limits(field, meta.name, s, at);
+                    self.text_settings(field, meta.name, s, at);
                 }
                 out
             }
@@ -2003,11 +2416,15 @@ impl<'m> Walker<'m> {
                     Value::Null
                 }
             },
-            FieldKind::Array(items) => {
+            FieldKind::Array { items, .. } => {
                 let Some(list) = v.as_array() else {
                     self.report(at, "not_list", Map::new(), None);
                     return Value::Null;
                 };
+                self.limits(field, "array", v, at);
+                if self.stopped() {
+                    return Value::Null;
+                }
                 let arena = self.arena;
                 let items = &arena.fields[items];
                 let mut out = Vec::with_capacity(list.len());
@@ -2091,12 +2508,16 @@ impl<'m> Walker<'m> {
         Value::Array(out)
     }
 
-    /// The settings checked on cleaned text, all of them, in order: length, values, precision.
-    fn limits(&mut self, field: &Resolved, name: &str, s: &str, at: Option<&Loc<'_>>) {
-        if let Some(max) = field.length.filter(|&max| longer_than(s, max)) {
-            let p = params([("type", name.into()), ("max", max.into())]);
-            self.report(at, Reason::TooLong.as_str(), p, None);
+    /// The limits checked on a cleaned value or a list, all of them.
+    fn limits(&mut self, field: &Resolved, name: &str, v: &Value, at: Option<&Loc<'_>>) {
+        for limit in field.limits.iter().filter(|l| !l.holds(field, v)) {
+            let p = params([("type", name.into()), ("limit", limit.at.clone())]);
+            self.report(at, limit.name, p, None);
         }
+    }
+
+    /// The other settings checked on cleaned text: values, then precision.
+    fn text_settings(&mut self, field: &Resolved, name: &str, s: &str, at: Option<&Loc<'_>>) {
         if let Some(values) = field.values.as_ref().filter(|v| !v.set.contains(s)) {
             let list = params([
                 ("type", name.into()),
@@ -2228,6 +2649,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "min_length",
         kind: "integer",
+        written: "min",
         minimum: Some(1),
         maximum: Some(10485760),
         min_items: None,
@@ -2236,6 +2658,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "max_length",
         kind: "integer",
+        written: "max",
         minimum: Some(1),
         maximum: Some(10485760),
         min_items: None,
@@ -2244,6 +2667,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "min_items",
         kind: "integer",
+        written: "min",
         minimum: Some(1),
         maximum: Some(10485760),
         min_items: None,
@@ -2252,6 +2676,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "max_items",
         kind: "integer",
+        written: "max",
         minimum: Some(1),
         maximum: Some(10485760),
         min_items: None,
@@ -2260,6 +2685,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "min_keys",
         kind: "integer",
+        written: "min",
         minimum: Some(1),
         maximum: Some(10485760),
         min_items: None,
@@ -2268,6 +2694,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "max_keys",
         kind: "integer",
+        written: "max",
         minimum: Some(1),
         maximum: Some(10485760),
         min_items: None,
@@ -2276,6 +2703,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "gt",
         kind: "value",
+        written: "gt",
         minimum: None,
         maximum: None,
         min_items: None,
@@ -2284,6 +2712,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "gte",
         kind: "value",
+        written: "gte",
         minimum: None,
         maximum: None,
         min_items: None,
@@ -2292,6 +2721,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "lt",
         kind: "value",
+        written: "lt",
         minimum: None,
         maximum: None,
         min_items: None,
@@ -2300,6 +2730,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "lte",
         kind: "value",
+        written: "lte",
         minimum: None,
         maximum: None,
         min_items: None,
@@ -2308,6 +2739,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "precision",
         kind: "integer",
+        written: "precision",
         minimum: Some(1),
         maximum: Some(1000),
         min_items: None,
@@ -2316,6 +2748,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "scale",
         kind: "integer",
+        written: "scale",
         minimum: Some(-1000),
         maximum: Some(1000),
         min_items: None,
@@ -2324,6 +2757,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "fractional_seconds",
         kind: "integer",
+        written: "fractional_seconds",
         minimum: Some(0),
         maximum: Some(6),
         min_items: None,
@@ -2332,6 +2766,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "values",
         kind: "array",
+        written: "values",
         minimum: None,
         maximum: None,
         min_items: Some(1),
@@ -2340,6 +2775,7 @@ static PARAM_RULES: &[ParamRule] = &[
     ParamRule {
         name: "nullable",
         kind: "boolean",
+        written: "nullable",
         minimum: None,
         maximum: None,
         min_items: None,

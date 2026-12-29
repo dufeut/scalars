@@ -253,6 +253,10 @@ export class Scalar {
             return FAIL.TooLong;
         return isWellFormed(s) ? undefined : FAIL.Malformed;
     }
+    /** Whether a number type has whole values only; one that travels as text has a point in its pattern if not. */
+    get whole() {
+        return this.kind === "text" ? !(this.pattern ?? "").includes("\\.") : this.kind === "integer";
+    }
     run(v) {
         switch (this.kind) {
             case "text": {
@@ -467,8 +471,6 @@ const COUNTS = [["min_length", "max_length"], ["min_items", "max_items"], ["min_
 const LIMITS = [...COUNTS.flat(), "gt", "gte", "lt", "lte"];
 /** A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one. */
 const SINGLE = "float32";
-/** Whether a number type has whole values only; one that travels as text has a point in its pattern if not. */
-const isWhole = (type) => (type["kind"] === "text" ? !type["pattern"].includes("\\.") : type["kind"] === "integer");
 /** A `gt`, `gte`, `lt` or `lte` as kept: a clean value of `type`, or undefined when it isn't one. */
 function limitOf(type, written) {
     let value = written;
@@ -574,7 +576,7 @@ function badLimits(type, settings) {
         const as = (v) => (type.name === SINGLE ? Math.fround(v) : v);
         return both && (as(settings[low]) > as(settings[high]) || (open && as(settings[low]) === as(settings[high]))) ? [pair] : [];
     }
-    const whole = isWhole(type);
+    const whole = type["whole"];
     const precision = settings.precision;
     const scale = settings.scale ?? 0;
     if (!whole && precision === undefined) {
