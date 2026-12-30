@@ -468,7 +468,7 @@ const TWINS = { gt: "gte", gte: "gt", lt: "lte", lte: "lt" };
 /** The pairs of settings that count something: the fewest, the most. */
 const COUNTS = [["min_length", "max_length"], ["min_items", "max_items"], ["min_keys", "max_keys"]];
 /** The settings that limit a value, in the order validate looks at them. */
-const LIMITS = [...COUNTS.flat(), "gt", "gte", "lt", "lte"];
+const LIMITS = [...COUNTS.flat(), "blank", "gt", "gte", "lt", "lte"];
 /** A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one. */
 const SINGLE = "float32";
 /** A `gt`, `gte`, `lt` or `lte` as kept: a clean value of `type`, or undefined when it isn't one. */
@@ -603,11 +603,19 @@ function badLimits(type, settings) {
         wrong.push(pair);
     return wrong;
 }
+/** Whether `s` is empty or only white space. */
+function isBlank(s) {
+    for (let i = 0; i < s.length; i++)
+        if (!isWhiteSpace(s.charCodeAt(i)))
+            return false;
+    return true;
+}
 /** Whether the clean value `v` of the field `f` keeps its limit `name`. */
 function keeps(f, name, limit, v) {
     switch (name) {
         case "min_length": return longerThan(v, limit - 1);
         case "max_length": return !longerThan(v, limit);
+        case "blank": return !isBlank(v);
         case "min_items": return v.length >= limit;
         case "max_items": return v.length <= limit;
         case "min_keys": return Object.keys(v).length >= limit;
@@ -1125,6 +1133,8 @@ class Loader {
         let ok;
         if (rule.kind === "boolean")
             ok = typeof value === "boolean";
+        else if (rule.kind === "false")
+            ok = value === false;
         else if (rule.kind === "integer") {
             ok = typeof value === "number" && Number.isInteger(value)
                 && (rule.minimum === null || value >= rule.minimum) && (rule.maximum === null || value <= rule.maximum);
@@ -1307,7 +1317,7 @@ function walk(f, v, up, seg, problems) {
         if (f.limited) {
             for (const [name, limit] of f.limits)
                 if (!keeps(f, name, limit, r))
-                    report(problems, seg === undefined ? up : { up, seg }, name, { type: t.name, limit });
+                    report(problems, seg === undefined ? up : { up, seg }, name, name === "blank" ? { type: t.name } : { type: t.name, limit });
             if (f.allowed !== null && !f.allowed.has(r))
                 report(problems, seg === undefined ? up : { up, seg }, "not_allowed", { type: t.name, values: [...f.values] });
             if (f.precision !== null && !fitsNumeric(r, f.precision, f.scale)) {

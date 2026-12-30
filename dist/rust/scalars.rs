@@ -1139,6 +1139,7 @@ impl Limit {
         let (count, at) = match value {
             &Setting::Int(n) if counts => (usize::try_from(n).ok()?, Value::from(n)),
             Setting::Limit(at) => (0, at.clone()),
+            &Setting::Bool(b) if name == "blank" => (0, b.into()),
             _ => return None,
         };
         Some(Limit { name, count, at })
@@ -1150,6 +1151,7 @@ impl Limit {
         let order = match (self.name, v) {
             ("min_length", Value::String(s)) => return longer_than(s, count - 1),
             ("max_length", Value::String(s)) => return !longer_than(s, count),
+            ("blank", Value::String(s)) => return !s.trim_matches(WS).is_empty(),
             ("min_items", Value::Array(a)) => return a.len() >= count,
             ("max_items", Value::Array(a)) => return a.len() <= count,
             ("min_keys", Value::Object(o)) => return o.len() >= count,
@@ -2096,6 +2098,7 @@ impl<'a> Loader<'a> {
         let accepted = match rule.kind {
             "value" => kind.and_then(|kind| limit_of(kind, value).map(Setting::Limit)),
             "boolean" => value.as_bool().map(Setting::Bool),
+            "false" => (value == &Value::Bool(false)).then_some(Setting::Bool(false)),
             "integer" => model_int(value)
                 .filter(|&n| {
                     rule.minimum.unwrap_or(i64::MIN) <= n && n <= rule.maximum.unwrap_or(i64::MAX)
@@ -2511,7 +2514,11 @@ impl<'m> Walker<'m> {
     /// The limits checked on a cleaned value or a list, all of them.
     fn limits(&mut self, field: &Resolved, name: &str, v: &Value, at: Option<&Loc<'_>>) {
         for limit in field.limits.iter().filter(|l| !l.holds(field, v)) {
-            let p = params([("type", name.into()), ("limit", limit.at.clone())]);
+            let mut p = params([("type", name.into())]);
+            // `blank` has no limit to name.
+            if limit.name != "blank" {
+                p.insert("limit".into(), limit.at.clone());
+            }
             self.report(at, limit.name, p, None);
         }
     }

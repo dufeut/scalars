@@ -504,7 +504,7 @@ _TWINS: Final = {"gt": "gte", "gte": "gt", "lt": "lte", "lte": "lt"}
 # The pairs of settings that count something: the fewest, the most.
 _COUNTS: Final = (("min_length", "max_length"), ("min_items", "max_items"), ("min_keys", "max_keys"))
 # The settings that limit a value, in the order validate looks at them.
-_LIMITS: Final = ("min_length", "max_length", "min_items", "max_items", "min_keys", "max_keys", "gt", "gte", "lt", "lte")
+_LIMITS: Final = ("min_length", "max_length", "min_items", "max_items", "min_keys", "max_keys", "blank", "gt", "gte", "lt", "lte")
 _SAFE: Final = 2**53 - 1  # the largest whole number every JSON parser reads alike
 # A float32 is compared as one: the nearest 32-bit number to 0.1 isn't the nearest 64-bit one.
 _SINGLE: Final = "float32"
@@ -688,6 +688,8 @@ def _keeps(f: _Field, name: str, limit: _Any, v: _Any) -> bool:
         return _b.len(v) >= limit
     if name[:4] == "max_":
         return _b.len(v) <= limit
+    if name == "blank":
+        return v.strip(_WS) != ""
     c: float
     if not _b.isinstance(limit, _b.str):
         if f.type.name == _SINGLE:  # type: ignore[union-attr]
@@ -1156,6 +1158,8 @@ class _Loader:
             ok = value is not None
         elif kind == "boolean":
             ok = _b.isinstance(value, _b.bool)
+        elif kind == "false":
+            ok = value is False  # 0 == False
         elif kind == "integer":
             lo = rule["minimum"]
             hi = rule["maximum"]
@@ -1341,7 +1345,7 @@ class _Run:
             if f.limited:
                 for name, limit in f.limits:
                     if not _keeps(f, name, limit, r):
-                        self.report(_at(up, seg), name, {"type": t.name, "limit": limit})
+                        self.report(_at(up, seg), name, {"type": t.name} if name == "blank" else {"type": t.name, "limit": limit})
                 if f.allowed is not None and r not in f.allowed:
                     self.report(_at(up, seg), "not_allowed", {"type": t.name, "values": _b.list(f.values)})  # type: ignore[arg-type]
                 if f.precision is not None and not _fits_numeric(r, f.precision, f.scale):

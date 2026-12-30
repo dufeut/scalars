@@ -28,7 +28,7 @@ type Meta struct {
 // paramRule is the rule of one setting in $meta.params, and the word a models file writes for it. A limit it does not have is the widest int64
 // (minimum, maximum) or 0 (minItems, maxItemBytes). Tables of these are arrays of literals, so Go builds them statically.
 type paramRule struct {
-	name, kind   string // kind "value": one of the field's own type
+	name, kind   string // kind "value": one of the field's own type; "false": only false
 	written      string
 	minimum      int64
 	maximum      int64

@@ -34,7 +34,7 @@ type Meta struct {
 // paramRule is the rule of one setting in $meta.params, and the word a models file writes for it. A limit it does not have is the widest int64
 // (minimum, maximum) or 0 (minItems, maxItemBytes). Tables of these are arrays of literals, so Go builds them statically.
 type paramRule struct {
-	name, kind   string // kind "value": one of the field's own type
+	name, kind   string // kind "value": one of the field's own type; "false": only false
 	written      string
 	minimum      int64
 	maximum      int64
@@ -815,7 +815,7 @@ func twinOf(name string) string {
 var counts = [...][2]string{{"min_length", "max_length"}, {"min_items", "max_items"}, {"min_keys", "max_keys"}}
 
 // limitNames are the settings that limit a value, in the order Validate looks at them.
-var limitNames = [...]string{"min_length", "max_length", "min_items", "max_items", "min_keys", "max_keys", "gt", "gte", "lt", "lte"}
+var limitNames = [...]string{"min_length", "max_length", "min_items", "max_items", "min_keys", "max_keys", "blank", "gt", "gte", "lt", "lte"}
 
 // singleType is compared as 32-bit numbers: the nearest one to 0.1 isn't the nearest 64-bit one.
 const singleType = "float32"
@@ -1100,6 +1100,8 @@ func (f *field) keeps(l limit, v any) bool {
 		return longerThan(v.(string), int(n)-1)
 	case "max_length":
 		return !longerThan(v.(string), int(n))
+	case "blank":
+		return strings.TrimFunc(v.(string), isWhiteSpace) != ""
 	case "min_items":
 		return len(v.([]any)) >= int(n)
 	case "max_items":
@@ -1793,6 +1795,10 @@ func (l *loader) checkSetting(t *typeInfo, v *modelDef, k, name string) (any, bo
 		if b, ok := value.(bool); ok {
 			return b, true
 		}
+	case "false":
+		if b, ok := value.(bool); ok && !b {
+			return b, true
+		}
 	case "integer":
 		if n, ok := modelInt(value); ok && n >= rule.minimum && n <= rule.maximum {
 			return n, true
@@ -2115,7 +2121,11 @@ func (w *walker) walk(f *field, v any, at *loc) any {
 		if f.limited {
 			for _, l := range f.limits {
 				if !f.keeps(l, r) {
-					w.report(at, l.name, map[string]any{"type": t.meta.Name, "limit": l.at}, "")
+					p := map[string]any{"type": t.meta.Name}
+					if l.name != "blank" { // it has no limit to name
+						p["limit"] = l.at
+					}
+					w.report(at, l.name, p, "")
 				}
 			}
 			s, _ := r.(string)

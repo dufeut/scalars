@@ -174,7 +174,7 @@ type Kind = "text" | "integer" | "number" | "boolean" | "object" | "array" | "an
 
 /** The rule of one setting in $meta.params; a limit it does not have is null. */
 interface ParamRule {
-    readonly kind: "integer" | "boolean" | "array" | "value"; // value: one of the field's own type
+    readonly kind: "integer" | "boolean" | "false" | "array" | "value"; // false: only false; value: one of the field's own type
     readonly written: string; // the word a models file uses for it
     readonly minimum: number | null;
     readonly maximum: number | null;
