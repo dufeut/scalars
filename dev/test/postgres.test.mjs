@@ -302,6 +302,11 @@ test("blank_text: a schema before pg_catalog changes nothing", async () => {
     await pg.close();
 });
 
+// PGlite has no ICU, so this reads the function: under a nondeterministic collation U+200B equals '' unless "C" compares.
+test("blank_text: compares by bytes, whatever the column's collation", async () => {
+    assert.match(await one("SELECT prosrc FROM pg_proc WHERE oid = 'scalars.blank_text(text)'::regprocedure"), /OPERATOR\(pg_catalog\.=\) '' COLLATE pg_catalog\."C"/);
+});
+
 test("a column built by the rule accepts what the field accepts and refuses what it refuses", async () => {
     const withSettings = types.filter((t) => t.postgres.typmods || t.postgres.checks);
     assert.deepEqual(Object.keys(SETTING_SAMPLES).sort(), withSettings.map((t) => t.name).sort());
