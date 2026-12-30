@@ -19,6 +19,13 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
         THEN (SELECT pg_catalog.count(*)::integer FROM pg_catalog.jsonb_object_keys(o)) ELSE 0 END
 $$;
 
+-- Whether a text is empty or only white space, for blank: Unicode White_Space, the same set as the trim step elsewhere.
+CREATE OR REPLACE FUNCTION scalars.blank_text(s text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT pg_catalog.btrim(s, E'\t\n\u000b\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+        OPERATOR(pg_catalog.=) ''
+$$;
+
 -- GS1 mod 10: from the right, digits weigh 1, 3, 1, 3, ...; the total is a multiple of 10.
 CREATE OR REPLACE FUNCTION scalars.check_gs1_mod10(s text) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$

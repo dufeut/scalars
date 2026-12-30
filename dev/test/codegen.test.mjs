@@ -140,13 +140,15 @@ test("model: styled and pascal", () => {
 });
 
 test("model: types carry their params", () => {
-    assert.deepEqual(modelOf(scalars.types.string).params, ["min_length", "max_length"]);
+    assert.deepEqual(modelOf(scalars.types.string).params, ["min_length", "max_length", "blank"]);
     assert.deepEqual(modelOf(scalars.types.email).params, []);
 });
 
 test("paramRules: one rule per $meta.params key", () => {
     const rules = paramRules(scalars.$meta);
     assert.deepEqual(Object.keys(rules), Object.keys(scalars.$meta.params));
+    assert.equal(rules.blank.kind, "false", "a setting that can only be false");
+    assert.equal(rules.nullable.kind, "boolean");
     assert.deepEqual(rules.scale, { kind: "integer", written: "scale", minimum: -1000, maximum: 1000, minItems: null, maxItemBytes: null });
     assert.deepEqual([rules.max_items.written, rules.max_keys.written, rules.gt.written, rules.gt.kind], ["max", "max", "gt", "value"]);
     assert.equal(rules.values.minItems, 1);

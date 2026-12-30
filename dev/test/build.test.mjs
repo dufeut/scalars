@@ -44,11 +44,12 @@ test("meta carries the error templates", () => {
     const e = out.scalars.$meta.errors;
     assert.equal(e.too_long, "At most {max} characters.");
     assert.deepEqual(Object.keys(e).sort(), [
-        "alias", "bad_name", "bad_setting", "conflicting_setting", "cycle", "duplicate", "gt", "gte", "lt", "lte",
+        "alias", "bad_name", "bad_setting", "blank", "conflicting_setting", "cycle", "duplicate", "gt", "gte", "lt", "lte",
         "max_items", "max_keys", "max_length", "min_items", "min_keys", "min_length", "misplaced", "missing_setting",
         "not_allowed", "not_embedded", "not_id", "not_list", "not_object", "not_table", "required", "reserved", "too_deep", "too_long",
         "too_many_digits", "type_name", "unknown_field", "unknown_setting", "unresolved", "virtual_stored",
     ]);
+    assert.equal(e.blank, "Can't be blank.");
     assert.deepEqual([e.reserved, e.not_embedded, e.not_table, e.virtual_stored, e.conflicting_setting, e.misplaced, e.duplicate, e.not_id], [
         "This name is reserved.", "Only an embedded model can go inside another one; link to this one instead.", "A link must point at a model that is a table.",
         "A virtual model is never stored, so only a virtual model can use it.",

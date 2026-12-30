@@ -11,11 +11,15 @@ const { types, $meta } = scalars;
 
 test("params are defined once in $meta", () => {
     assert.deepEqual(Object.keys($meta.params).sort(), [
-        "fractional_seconds", "gt", "gte", "lt", "lte", "max_items", "max_keys", "max_length", "min_items", "min_keys", "min_length", "nullable", "precision", "scale", "values"]);
+        "blank", "fractional_seconds", "gt", "gte", "lt", "lte", "max_items", "max_keys", "max_length", "min_items", "min_keys", "min_length", "nullable", "precision", "scale", "values"]);
     for (const [name, def] of Object.entries($meta.params)) {
         assert.ok(def.type && def.description, `${name} has type and description`);
         assert.ok(!("sql" in def), `${name} carries no Postgres spelling`);
     }
+});
+
+test("blank can only be false", () => {
+    assert.deepEqual([$meta.params.blank.type, $meta.params.blank.const], ["boolean", false]);
 });
 
 test("each type lists only names that $meta defines", () => {
@@ -31,7 +35,7 @@ test("params land on the right types", () => {
     for (const t of Object.values(types)) if (t.params) by[t.name] = t.params;
     const limits = ["gt", "gte", "lt", "lte"];
     assert.deepEqual(by, {
-        string: ["min_length", "max_length"], text: ["min_length", "max_length"],
+        string: ["min_length", "max_length", "blank"], text: ["min_length", "max_length", "blank"],
         array: ["min_items", "max_items"], object: ["min_keys", "max_keys"],
         ...Object.fromEntries(["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "float32", "float64", "port", "unix_time"].map((t) => [t, limits])),
         decimal: ["precision", "scale", ...limits], decimal128: ["precision", "scale", ...limits], uint64: ["precision", "scale", ...limits],

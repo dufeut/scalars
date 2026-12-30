@@ -1,6 +1,7 @@
 // Postgres as a language: the hand-written check helpers (engine.sql) and the generated scalars.sql, in PGlite.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
@@ -13,6 +14,7 @@ import { loadModels, validateModel } from "../lib/models.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { scalars } = build(root);
+const cases = JSON.parse(fs.readFileSync(path.join(root, "dev/langs/cases.json"), "utf8"));
 const types = Object.values(scalars.types);
 let db;
 
@@ -251,15 +253,20 @@ test("dist: every setting a type takes reaches its column", () => {
     assert.equal(pgColumn(scalars.types.decimal, { precision: 12, scale: 2 }, "total"), `numeric(12, 2) CHECK ("total" NOT IN ('NaN', 'Infinity', '-Infinity'))`);
     assert.equal(pgColumn(scalars.types.decimal, {}, "total"), "scalars.decimal");
     assert.equal(pgColumn(scalars.types.string, { max_length: 3 }, "name"), `scalars.string CHECK (char_length("name") <= 3)`);
+    assert.equal(pgColumn(scalars.types.string, { blank: false }, "name"), `scalars.string CHECK (scalars.blank_text("name") = false)`);
     assert.equal(pgColumn(scalars.types.float32, { gt: 0.1 }, "f"), `scalars.float32 CHECK ("f" > '0.1'::real)`);
 });
+
+/** Every white space character alone, all of them, and what only looks like one. */
+const WHITE_SPACE = [...cases.models.validate.find((c) => c.name === "blank_6").in.body];
+const BLANK_INPUTS = ["", ...WHITE_SPACE, WHITE_SPACE.join(""), "\u200b", "\ufeff", "\u180e", "\u001c", "\n a \n", " 🙂"];
 
 // Per type with settings: sample settings, and inputs beyond the examples. `stored` pins what Postgres keeps when it
 // rounds instead of refusing; `lenient` pins input the field refuses but the column rounds into range before its CHECK
 // runs (Postgres's own parser, like its uuid braces).
 const SETTING_SAMPLES = {
-    string: [{ settings: { min: 2, max: 3 }, inputs: ["abc", "é😀a", "abcd", "abc  ", "ab ", "a", "😀", ""] }],
-    text: [{ settings: { min: 1 }, inputs: ["", " ", "a\nb"] }],
+    string: [{ settings: { min: 2, max: 3 }, inputs: ["abc", "é😀a", "abcd", "abc  ", "ab ", "a", "😀", ""] }, { settings: { blank: false }, inputs: BLANK_INPUTS }],
+    text: [{ settings: { min: 1 }, inputs: ["", " ", "a\nb"] }, { settings: { blank: false }, inputs: BLANK_INPUTS }],
     array: [{ settings: { items: { type: "any", nullable: true }, min: 1, max: 2 }, inputs: [[], [1], [[1, 2, 3], null], [1, 2, 3]] }],
     object: [{ settings: { min: 1, max: 2 }, inputs: [{}, { a: null }, { a: 1, b: { c: 1, d: 2, e: 3 } }, { a: 1, b: 2, c: 3 }] }],
     ...Object.fromEntries(["int8", "int16", "int32", "uint8", "uint16", "uint32", "port", "unix_time"].map((t) => [t, [
@@ -286,6 +293,14 @@ const SETTING_SAMPLES = {
     time_local: [{ settings: { fractional_seconds: 1 }, inputs: [], stored: { "14:30:00.25": "14:30:00.3" } }],
     duration: [{ settings: { fractional_seconds: 0 }, inputs: [], stored: { "PT1.5S": "00:00:02" } }],
 };
+
+test("blank_text: a schema before pg_catalog changes nothing", async () => {
+    const pg = new PGlite();
+    await pg.exec(readEngine("engine.sql"));
+    await pg.exec(`CREATE SCHEMA early; CREATE FUNCTION early.btrim(text, text) RETURNS text LANGUAGE sql AS $$ SELECT 'x' $$; SET search_path = early, pg_catalog`);
+    assert.deepEqual((await pg.query("SELECT btrim(' ', ' ') AS swapped, scalars.blank_text(' ') AS blank, scalars.blank_text('a') AS text")).rows, [{ swapped: "x", blank: true, text: false }]);
+    await pg.close();
+});
 
 test("a column built by the rule accepts what the field accepts and refuses what it refuses", async () => {
     const withSettings = types.filter((t) => t.postgres.typmods || t.postgres.checks);

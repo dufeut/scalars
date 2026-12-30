@@ -361,7 +361,7 @@ test("schema settings have the $meta.params kinds and limits", () => {
         const s = props[p.written ?? name];
         if (p.type === "value") { assert.equal(s.$ref, "#/$defs/limit", name); continue; }
         assert.equal(s.type, p.type, `${name}.type`);
-        for (const k of ["minimum", "maximum", "minItems"]) assert.equal(s[k], p[k], `${name}.${k}`);
+        for (const k of ["minimum", "maximum", "minItems", "const"]) assert.equal(s[k], p[k], `${name}.${k}`);
         if (p.type === "array") {
             assert.equal(s.uniqueItems, true, `${name}: entries are unique`);
             assert.equal(s.items.type, "string", `${name}: entries are strings`);
@@ -381,6 +381,8 @@ test("schema refuses out-of-range settings and bad values entries", async () => 
         if (p.maximum !== undefined) assert.ok(!validate(field({ [name]: p.maximum + 1 })), `${name} above maximum`);
         if (p.type === "integer") assert.ok(!validate(field({ [name]: 1.5 })), `${name} not an integer`);
     }
+    assert.ok(validate(field({ blank: false })), "blank: false");
+    for (const v of [true, 0, null, "false"]) assert.ok(!validate(field({ blank: v })), `blank ${JSON.stringify(v)}`);
     assert.ok(!validate(field({ values: [] })), "no values");
     assert.ok(!validate(caseNamed("enum_dup_value").data), "a duplicate value");
     assert.ok(!validate(caseNamed("enum_non_string_value").data), "a non-string value");

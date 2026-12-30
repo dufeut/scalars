@@ -78,6 +78,7 @@
                 "type": { "$ref": "#/$defs/reference" },
                 "fractional_seconds": { "type": "integer", "minimum": 0, "maximum": 6 },
                 "items": { "$ref": "#/$defs/items" },
+                "blank": { "type": "boolean", "const": false, "description": "Refuses an empty text and one of only white space." },
                 "gt": { "$ref": "#/$defs/limit", "description": "More than this value." },
                 "gte": { "$ref": "#/$defs/limit", "description": "At least this value." },
                 "lt": { "$ref": "#/$defs/limit", "description": "Less than this value." },

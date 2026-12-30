@@ -59,6 +59,7 @@
                         "properties": {
                             "type": { "enum": ["integer", "boolean", "array", "string", "value"], "description": "value: a value of the field's own type." },
                             "written": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The word a models file uses, when it isn't the setting's own name. Unique among the settings of one type." },
+                            "const": { "const": false, "description": "The only value a boolean setting takes." },
                             "minimum": { "type": "integer" },
                             "maximum": { "type": "integer" },
                             "minItems": { "type": "integer" },

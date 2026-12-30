@@ -70,12 +70,15 @@ export function metaFields(m) {
     return fields;
 }
 
-/** The rule of every `$meta.params` setting, as the models engines check it, and the word a file writes: absent limits are null. */
+/**
+ * The rule of every `$meta.params` setting, as the models engines check it, and the word a file writes: absent limits
+ * are null. A boolean that can only be false (`const`) has a kind of its own, "false".
+ */
 export const paramRules = (meta) =>
     Object.fromEntries(
         Object.entries(meta.params).map(([name, p]) => [
             name,
-            { kind: p.type, written: p.written ?? name, minimum: p.minimum ?? null, maximum: p.maximum ?? null, minItems: p.minItems ?? null, maxItemBytes: p.maxItemBytes ?? null },
+            { kind: p.const === false ? "false" : p.type, written: p.written ?? name, minimum: p.minimum ?? null, maximum: p.maximum ?? null, minItems: p.minItems ?? null, maxItemBytes: p.maxItemBytes ?? null },
         ]),
     );
 

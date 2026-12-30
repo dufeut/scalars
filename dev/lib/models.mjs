@@ -2,7 +2,7 @@
 // Every language engine copies this behaviour; the shared cases are in dev/langs/cases.json under "models".
 // Load is O(file) and iterative: no recursion is driven by the input, so long reference chains can't overflow.
 import { modelOf, paramRules } from "../codegen/model.mjs";
-import { codePoints, validate } from "./reference.mjs";
+import { codePoints, isBlank, validate } from "./reference.mjs";
 
 export const NAME = /^[a-z][a-z0-9_]*$/;
 export const REF = /^(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$/;
@@ -385,6 +385,7 @@ export function loadModels(data, scalars) {
         }
         let ok;
         if (rule.kind === "boolean") ok = typeof value === "boolean";
+        else if (rule.kind === "false") ok = value === false;
         else if (rule.kind === "integer") {
             ok = typeof value === "number" && Number.isInteger(value)
                 && (rule.minimum === null || value >= rule.minimum) && (rule.maximum === null || value <= rule.maximum);
@@ -599,6 +600,7 @@ function broken(type, settings, v) {
         if (n > settings[high]) out.push(high);
     };
     if ("min_length" in settings || "max_length" in settings) count(codePoints(v), "min_length", "max_length");
+    if ("blank" in settings && isBlank(v)) out.push("blank");
     if ("min_keys" in settings || "max_keys" in settings) count(Object.keys(v).length, "min_keys", "max_keys");
     const { precision, scale = 0 } = settings;
     // With a precision Postgres rounds first, so an open limit is held against the rounded value: 0.001 is more than 0,
@@ -770,7 +772,7 @@ function run(model, payload, first, partial) {
             const v = scalar(type, value, at);
             if (v === undefined) continue;
             const { values, precision, scale = 0 } = field.settings;
-            for (const name of broken(type, field.settings, v)) report(at, name, { type: type.name, limit: field.settings[name] });
+            for (const name of broken(type, field.settings, v)) report(at, name, name === "blank" ? { type: type.name } : { type: type.name, limit: field.settings[name] });
             if (values !== undefined && !valueSets.get(values).has(v)) report(at, "not_allowed", { type: type.name, values: [...values] });
             if (precision !== undefined && !fitsNumeric(v, precision, scale)) report(at, "too_many_digits", { type: type.name, precision, scale });
             put(out, key, v);

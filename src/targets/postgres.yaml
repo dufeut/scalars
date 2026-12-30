@@ -39,6 +39,8 @@ $defs:
       check: char_length(VALUE) >= {min_length}
     max_length:
       check: char_length(VALUE) <= {max_length}
+    blank:
+      check: scalars.blank_text(VALUE) = {blank}
     min_items:
       check: jsonb_array_length(VALUE) >= {min_items}
     max_items:
