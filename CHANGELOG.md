@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 — Unreleased
+## 0.14.0 — 2026-12-29
 
 ### Added
 - **A text that isn't only spaces:** `"blank": false` on a `string` or `text` refuses an empty value and one of only white space, with the code `blank` and the message `Can't be blank.` White space is Unicode's `White_Space` in every language. The value is kept as sent.
