@@ -1,10 +1,16 @@
 # Handoff
 
-State of the project for whoever picks it up next. Last updated 2026-12-29, with 0.13.0 tagged.
+State of the project for whoever picks it up next. Last updated 2026-12-29, with 0.13.0 tagged and 0.14.0 built.
 
 **Keep this file current:** after every big event (a release, a merged feature, a CI break and its fix, a finished review), update this handoff and commit it as its own `docs(handoff)` commit, without waiting to be asked.
 
 ## Where things stand
+
+- **0.14.0** (2026-12-29; a minor bump, not breaking; **not pushed or tagged yet**: both wait for the owner's word): `"blank": false` on `string` and `text`. The design is part 4 of scalars-db's `docs/superpowers/specs/2026-12-29-trial-gaps-design.md`, the plan `docs/superpowers/plans/2026-12-29-blank.md`.
+  - It's one more limit, looked at where `min_length` is, but it has no `limit` to name: its problem holds only `type`.
+  - The first setting with one allowed value: `const: false` in `$meta.params`, which `paramRules` turns into the rule kind `"false"` for the engines.
+  - White space is the list each engine already had for `trim`; Postgres has it in `scalars.blank_text`, which needs a UTF-8 database. Not `is_blank`: `is_` belongs to types.
+  - Next: scalars-db takes it over (its `format` in `internal/catalog/catalog.go` fills only numbers into a check and must learn `false`), then scalars-gui.
 
 - **0.13.0** (2026-12-29; a minor bump, breaking; pushed and tagged `v0.13.0` after CI passed): limits on a field. The design and plan are `docs/superpowers/specs/2026-12-29-limits-design.md` and `docs/superpowers/plans/2026-12-29-limits.md`.
   - `gt`, `gte`, `lt`, `lte` on the fourteen number types; `min`, `max` on `string`, `text`, `array` and `object`, each a setting with an exact name (`max_items`) and the word a file writes (`written` in `$meta.params`). The loaders turn the word into the name once; nothing after that knows the word. `length` is gone, without a special error: nobody else uses it yet.
