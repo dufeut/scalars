@@ -11,7 +11,7 @@ Download one file into your project and use it. There's no package to install.
 **Python** (3.10 or newer, no dependencies)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/python/scalars.py
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/python/scalars.py
 ```
 
 ```python
@@ -29,7 +29,7 @@ except scalars.ScalarError as e:
 **TypeScript** (5.6 or newer, or Node 22.18 or newer; no dependencies)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/ts/scalars.ts
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/ts/scalars.ts
 ```
 
 ```ts
@@ -47,7 +47,7 @@ try {
 **JavaScript** (any browser, or Node 22 or newer; no dependencies, no build step): the same module, compiled from `scalars.ts`
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/ts/scalars.js
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/ts/scalars.js
 ```
 
 ```js
@@ -57,14 +57,14 @@ import { scalars } from "./scalars.js";
 To load it at runtime instead, import it from jsDelivr, which serves it as JavaScript. raw.githubusercontent.com serves `text/plain`, which browsers refuse as a module.
 
 ```js
-const { scalars } = await import("https://cdn.jsdelivr.net/gh/dufeut/scalars@v0.13.0/dist/ts/scalars.js");
+const { scalars } = await import("https://cdn.jsdelivr.net/gh/dufeut/scalars@v0.14.0/dist/ts/scalars.js");
 ```
 
 **Go** (1.21 or newer, needs `golang.org/x/text`)
 
 ```sh
-curl --create-dirs -o scalars/go.mod     https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/go/go.mod
-curl --create-dirs -o scalars/scalars.go https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/go/scalars.go
+curl --create-dirs -o scalars/go.mod     https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/go/go.mod
+curl --create-dirs -o scalars/scalars.go https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/go/scalars.go
 go mod edit -require=scalars@v0.0.0 -replace=scalars=./scalars
 go mod tidy
 ```
@@ -80,7 +80,7 @@ _, err := scalars.Phone.Validate("4155552671")  // err.Error() is the type's err
 **Rust** (1.80 or newer, needs the `regex` and `serde_json` crates)
 
 ```sh
-curl -o src/scalars.rs https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/rust/scalars.rs
+curl -o src/scalars.rs https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/rust/scalars.rs
 cargo add regex serde_json
 ```
 
@@ -95,8 +95,8 @@ let err = scalars::PHONE.validate("4155552671"); // Err(ScalarError): displays t
 **Postgres** (16 or newer, plain SQL, no extensions, so it runs on managed hosts too)
 
 ```sh
-curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.13.0/dist/postgres/scalars.sql
-psql -v ON_ERROR_STOP=1 -1 -f scalars.sql  # creates the scalars schema in one transaction; run it again to upgrade
+curl -O https://raw.githubusercontent.com/dufeut/scalars/v0.14.0/dist/postgres/scalars.sql
+psql -v ON_ERROR_STOP=1 -1 -f scalars.sql  # creates the scalars schema in one transaction, in a UTF-8 database; run it again to upgrade
 ```
 
 ```sql
@@ -328,7 +328,7 @@ A top-level `"$db"`, one on a model and one on a field written as an object are 
 
 | Setting              | Rule                                                                                                                                              |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gt`, `gte`, `lt`, `lte`, `min`, `max` | See [Limits](#limits). |
+| `gt`, `gte`, `lt`, `lte`, `min`, `max`, `blank` | See [Limits](#limits). |
 | `values`             | Exactly one of the listed strings (required on `enum`).                                                                                           |
 | `precision`, `scale` | Fits Postgres `numeric(p, s)`: extra fraction digits are fine (Postgres rounds), too many integer digits are not. The value comes back unchanged. |
 | `nullable`           | `null` or a missing key is accepted only when `true`.                                                                                             |
@@ -343,7 +343,7 @@ A number is limited by its value, anything that has a size by how much of it the
 ```json
 "price": { "type": "decimal", "precision": 10, "scale": 2, "gt": "0", "lte": "9999.99" },
 "qty":   { "type": "int32", "gte": 1 },
-"title": { "type": "string", "min": 1, "max": 80 },
+"title": { "type": "string", "blank": false, "max": 80 },
 "tags":  { "type": "array", "items": "string", "max": 10 }
 ```
 
@@ -352,13 +352,15 @@ A number is limited by its value, anything that has a size by how much of it the
 | numbers           | `gt`, `gte`  | the same                      | `Must be more than {limit}.`, `Must be at least {limit}.`    |
 | numbers           | `lt`, `lte`  | the same                      | `Must be less than {limit}.`, `Must be at most {limit}.`     |
 | `string`, `text`  | `min`, `max` | `min_length`, `max_length`    | `At least {limit} characters.`, `At most {limit} characters.` |
+| `string`, `text`  | `blank`      | the same                      | `Can't be blank.`                                            |
 | `array`           | `min`, `max` | `min_items`, `max_items`      | `At least {limit} items.`, `At most {limit} items.`          |
 | `object`          | `min`, `max` | `min_keys`, `max_keys`        | `At least {limit} keys.`, `At most {limit} keys.`            |
 
 - A limit on a number is written as the field's values are: `"9999.99"` for a `decimal`, `1` for an `int32`. Types that travel as text (`int64`, `uint64`, `decimal`, `decimal128`) also take a whole number up to 2^53 - 1. They're compared digit by digit, never through a floating-point number; `float32` is compared as 32 bits.
 - Characters are code points, counted after cleaning. `min` and `max` are at least 1.
+- `"blank": false` refuses an empty text and one of only white space, which `min` counts as characters like any other. It's only ever `false`: leave it out where a text may be blank. White space is Unicode's `White_Space`, the same 25 characters in every language; a zero-width space isn't one. The value is kept as sent, never trimmed.
 - With a `precision`, Postgres rounds before it looks at a limit. `gt` and `lt` look at the rounded value too: with `scale` 2, `0.001` isn't more than 0, since it would be kept as 0.00. `gte` and `lte` look at what was sent, so `0.994` is over `"lte": "0.99"`, though a column would round it and take it. That's the one place where `validate` is stricter.
-- A field copied from another takes its limits and can change each; `gt` then replaces a copied `gte`.
+- A field copied from another takes its limits and can change each; `gt` then replaces a copied `gte`. It can't drop one, so a copied `blank` stays.
 
 Loading the file refuses:
 
@@ -381,6 +383,7 @@ Each problem is `{ pointer, code, params, message }`: an RFC 6901 JSON Pointer i
 | a reason          | `type`                       | the type's own `error` text                                 |
 | `too_long`        | `type`, `max`                | `At most {max} characters.` (the type's own length)         |
 | a [limit](#limits) | `type`, `limit`             | see [Limits](#limits)                                       |
+| `blank`           | `type`                       | `Can't be blank.`                                           |
 | `not_allowed`     | `type`, `values`             | `Must be one of: {values}.`                                 |
 | `too_many_digits` | `type`, `precision`, `scale` | `Too many digits for precision {precision}, scale {scale}.` |
 | `duplicate`       | `type`                       | `Listed twice.` (an id repeated in a `many` link)           |

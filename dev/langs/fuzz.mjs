@@ -70,6 +70,7 @@ function number(t, { scale = 0, precision } = {}) {
 function limits(t, settings) {
     const params = t.params ?? [];
     const out = {};
+    if (params.includes("blank") && chance(0.3)) out.blank = false;
     if (params.some((p) => p.startsWith("max_"))) {
         if (chance(0.4)) out.max = int(1, 8);
         if (chance(0.4)) out.min = chance(0.9) ? int(1, out.max ?? 3) : int(1, 9);
@@ -153,7 +154,7 @@ function mistake(data, file) {
     const fields = data[d][m];
     const key = pick(ownKeys(fields));
     const kinds = (...wanted) => file.names.filter(([d2, m2]) => wanted.includes(kindOf(data[d2][m2])));
-    switch (int(0, 22)) {
+    switch (int(0, 23)) {
         case 12: { const t = kinds("table"); fields[key] = t.length ? refTo(d, pick(t)) : "no_such_model"; break; } // embeds a table
         case 13: { const v = kinds("embedded", "virtual"); fields[key] = { type: LINK_KEYWORD, to: v.length ? refTo(d, pick(v)) : "email" }; break; } // links to no table
         case 16: fields[KIND_KEY] = pick(["view", "Table", "", true, null, []]); break;
@@ -180,6 +181,7 @@ function mistake(data, file) {
         case 6: fields[key] = { type: "enum", values: ["ok", "x".repeat(64)] }; break;
         case 7: fields[key] = { type: "decimal", scale: 2 }; break;
         case 8: fields[key] = pick([{ type: "int32", max: 3 }, { type: "text", gt: 3 }, { type: "string", length: 3 }, { type: "email", max: 3 }]); break;
+        case 23: fields[key] = pick([{ type: "string", blank: pick([true, 0, null, "false"]) }, { type: "int32", blank: false }]); break;
         case 21: fields[key] = { type: "int32", gt: 1, gte: 1 }; break;
         case 22: { // a limit that isn't a value of its type
             const t = pick(typeNames.filter((n) => isNumber(types[n])));
@@ -249,6 +251,8 @@ function digits(n, frac) {
 
 function valueOf(t, written) {
     if (Array.isArray(written.values) && written.values.length) return pick(written.values);
+    // White space, and what only looks like it.
+    if (written.blank === false && chance(0.4)) return Array.from({ length: int(0, 4) }, () => pick([" ", "\u0085", "\u3000", "\u200b", "\ufeff", "a"])).join("");
     // Boundaries: a string at or just past its length (counted in code points), an object its keys, a number its limits,
     // digits at or just over precision.
     const count = pick([written.min, written.max]) ?? written.max ?? written.min;
