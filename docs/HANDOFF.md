@@ -6,7 +6,7 @@ State of the project for whoever picks it up next. Last updated 2026-12-29, with
 
 ## Where things stand
 
-- **0.14.0** (2026-12-29; a minor bump, not breaking; **not pushed or tagged yet**: both wait for the owner's word): `"blank": false` on `string` and `text`. The design is part 4 of scalars-db's `docs/superpowers/specs/2026-12-29-trial-gaps-design.md`, the plan `docs/superpowers/plans/2026-12-29-blank.md`.
+- **0.14.0** (2026-12-29; a minor bump, breaking only for a Postgres database that isn't UTF-8; **not pushed or tagged yet**: both wait for the owner's word): `"blank": false` on `string` and `text`. The design is part 4 of scalars-db's `docs/superpowers/specs/2026-12-29-trial-gaps-design.md`, the plan `docs/superpowers/plans/2026-12-29-blank.md`.
   - It's one more limit, looked at where `min_length` is, but it has no `limit` to name: its problem holds only `type`.
   - The first setting with one allowed value: `const: false` in `$meta.params`, which `paramRules` turns into the rule kind `"false"` for the engines.
   - White space is the list each engine already had for `trim`; Postgres has it in `scalars.blank_text`, which needs a UTF-8 database. Not `is_blank`: `is_` belongs to types.
